@@ -17,9 +17,14 @@ const isProduction = process.env.NODE_ENV === 'production';
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+function normalizeEnvValue(val: string | undefined): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 // Single authorized login email; password MUST be supplied via server secret ADMIN_PASSWORD.
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
-const ALLOWED_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+const ALLOWED_ADMIN_EMAIL = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
 
 interface PublicUser {
   id: string;
@@ -50,7 +55,7 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function getEnvAdminPassword(): string {
-  return typeof process.env.ADMIN_PASSWORD === 'string' ? process.env.ADMIN_PASSWORD : '';
+  return normalizeEnvValue(process.env.ADMIN_PASSWORD);
 }
 
 function buildPublicAdmin(): PublicUser {
@@ -186,7 +191,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   try {
     const body = req.body ?? {};
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
+    const password = typeof body.password === 'string' ? body.password.trim() : '';
 
     if (!EMAIL_REGEX.test(email) || !password) {
       res.status(400).json({ error: 'Please enter both a valid email and password.' });

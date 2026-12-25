@@ -24,7 +24,7 @@ export default function handler(req: ApiRequest, res: ApiResponse): void {
   try {
     const body = parseJsonBody(req);
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
+    const password = typeof body.password === 'string' ? body.password.trim() : '';
 
     if (!EMAIL_REGEX.test(email) || !password) {
       res.status(400).json({ error: 'Please enter both a valid email and password.' });

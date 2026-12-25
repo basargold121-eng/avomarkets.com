@@ -40,12 +40,17 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function normalizeEnvValue(val: string | undefined): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 export function getAllowedAdminEmail(): string {
-  return (process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+  return (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
 }
 
 export function getEnvAdminPassword(): string {
-  return typeof process.env.ADMIN_PASSWORD === 'string' ? process.env.ADMIN_PASSWORD : '';
+  return normalizeEnvValue(process.env.ADMIN_PASSWORD);
 }
 
 function getSessionSecret(): string {
