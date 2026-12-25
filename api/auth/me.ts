@@ -1,28 +1,83 @@
-import {
-  ADMIN_ID,
-  buildPublicAdmin,
-  extractBearerToken,
-  verifyToken,
-  type ApiRequest,
-  type ApiResponse,
-} from '../_lib/auth';
+import crypto from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export default function handler(req: ApiRequest, res: ApiResponse): void {
+interface VercelRes extends ServerResponse {
+  status?: (code: number) => VercelRes;
+  json?: (data: unknown) => void;
+}
+
+const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
+const ADMIN_ID = 'admin-primary';
+const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+
+function sendJson(res: VercelRes, code: number, payload: unknown): void {
+  const statusFn = res.status;
+  const jsonFn = res.json;
+  if (typeof statusFn === 'function' && typeof jsonFn === 'function') {
+    statusFn.call(res, code).json?.(payload);
+    return;
+  }
+  res.statusCode = code;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+function normalizeEnvValue(val: string | undefined): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function verifyToken(token: string): { sub: string; exp: number } | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encodedPayload, receivedSig] = parts;
+  if (!encodedPayload || !receivedSig) return null;
+  const secret = process.env.SESSION_SECRET || FALLBACK_SECRET;
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(encodedPayload)
+    .digest('base64url');
+  const a = Buffer.from(receivedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as {
+      sub?: string;
+      exp?: number;
+    };
+    if (typeof p.sub !== 'string' || typeof p.exp !== 'number' || Date.now() > p.exp) {
+      return null;
+    }
+    return { sub: p.sub, exp: p.exp };
+  } catch {
+    return null;
+  }
+}
+
+export default function handler(req: IncomingMessage, res: VercelRes): void {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
-    res.status(405).json({ error: 'Method not allowed.' });
+    sendJson(res, 405, { error: 'Method not allowed.' });
     return;
   }
-
-  const token = extractBearerToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  const payload = verifyToken(token);
+  const raw = req.headers.authorization;
+  const header = Array.isArray(raw) ? raw[0] : raw;
+  const token = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  const payload = token ? verifyToken(token) : null;
   if (!payload || payload.sub !== ADMIN_ID) {
-    res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
+    sendJson(res, 401, { error: 'Session expired or invalid. Please log in again.' });
     return;
   }
-  res.status(200).json({ user: buildPublicAdmin() });
+  const envEmail = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
+  sendJson(res, 200, {
+    user: {
+      id: ADMIN_ID,
+      fullName: 'ABUBAKKAR',
+      email: envEmail,
+      accountType: 'raw',
+      mode: 'live',
+      country: 'Bangladesh',
+      createdAt: new Date().toISOString(),
+    },
+  });
 }

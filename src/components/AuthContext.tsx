@@ -38,12 +38,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || 'Invalid email or password.');
+    const rawText = await res.text();
+    let data: Record<string, unknown> = {};
+    try {
+      data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+    } catch {
+      data = {};
     }
-    setToken(data.token);
-    setUser(data.user);
+    if (!res.ok) {
+      const serverMsg = typeof data.error === 'string' && data.error ? data.error : '';
+      throw new Error(serverMsg || `Server error (${res.status}). Please redeploy and try again.`);
+    }
+    setToken(String(data.token));
+    setUser(data.user as AuthUser);
   }, []);
 
   const attemptRegister = useCallback(async (): Promise<string> => {

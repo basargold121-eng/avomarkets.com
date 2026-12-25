@@ -1,10 +1,27 @@
-import type { ApiRequest, ApiResponse } from '../_lib/auth';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export default function handler(req: ApiRequest, res: ApiResponse): void {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ error: 'Method not allowed.' });
+interface VercelRes extends ServerResponse {
+  status?: (code: number) => VercelRes;
+  json?: (data: unknown) => void;
+}
+
+function sendJson(res: VercelRes, code: number, payload: unknown): void {
+  const statusFn = res.status;
+  const jsonFn = res.json;
+  if (typeof statusFn === 'function' && typeof jsonFn === 'function') {
+    statusFn.call(res, code).json?.(payload);
     return;
   }
-  res.status(403).json({ error: 'your upline missing' });
+  res.statusCode = code;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+export default function handler(req: IncomingMessage, res: VercelRes): void {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    sendJson(res, 405, { error: 'Method not allowed.' });
+    return;
+  }
+  sendJson(res, 403, { error: 'your upline missing' });
 }

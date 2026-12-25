@@ -1,65 +1,179 @@
-import {
-  EMAIL_REGEX,
-  ADMIN_ID,
-  buildPublicAdmin,
-  checkRateLimit,
-  clearRateLimit,
-  getAllowedAdminEmail,
-  getClientIp,
-  getEnvAdminPassword,
-  parseJsonBody,
-  safeStringEqual,
-  signToken,
-  type ApiRequest,
-  type ApiResponse,
-} from '../_lib/auth';
+import crypto from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export default function handler(req: ApiRequest, res: ApiResponse): void {
+interface VercelReq extends IncomingMessage {
+  body?: unknown;
+}
+
+interface VercelRes extends ServerResponse {
+  status?: (code: number) => VercelRes;
+  json?: (data: unknown) => void;
+}
+
+const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
+const ADMIN_ID = 'admin-primary';
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function sendJson(res: VercelRes, code: number, payload: unknown): void {
+  const statusFn = res.status;
+  const jsonFn = res.json;
+  if (typeof statusFn === 'function' && typeof jsonFn === 'function') {
+    statusFn.call(res, code).json?.(payload);
+    return;
+  }
+  res.statusCode = code;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+function normalizeEnvValue(val: string | undefined): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function safeStringEqual(a: string, b: string): boolean {
+  const bufA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const bufB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function signToken(userId: string): string {
+  const now = Date.now();
+  const secret = process.env.SESSION_SECRET || FALLBACK_SECRET;
+  const payload = {
+    sub: userId,
+    jti: crypto.randomUUID(),
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${signature}`;
+}
+
+function getClientIp(req: VercelReq): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const first = Array.isArray(fwd) ? fwd[0] : fwd;
+  if (first) return first.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function checkRateLimit(key: string): boolean {
+  const now = Date.now();
+  if (loginAttempts.size > 500) {
+    for (const [k, v] of loginAttempts) {
+      if (now > v.resetAt) loginAttempts.delete(k);
+    }
+  }
+  const entry = loginAttempts.get(key);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 10) return false;
+  entry.count += 1;
+  return true;
+}
+
+async function readBody(req: VercelReq): Promise<Record<string, unknown>> {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return req.body as Record<string, unknown>;
+  }
+  if (typeof req.body === 'string') {
+    try {
+      const p = JSON.parse(req.body);
+      return p && typeof p === 'object' ? (p as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  if (Buffer.isBuffer(req.body)) {
+    try {
+      const p = JSON.parse(req.body.toString('utf8'));
+      return p && typeof p === 'object' ? (p as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  try {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    }
+    const text = Buffer.concat(chunks).toString('utf8');
+    if (text) {
+      const p = JSON.parse(text);
+      return p && typeof p === 'object' ? (p as Record<string, unknown>) : {};
+    }
+  } catch {
+    return {};
+  }
+  return {};
+}
+
+export default async function handler(req: VercelReq, res: VercelRes): Promise<void> {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
-    res.status(405).json({ error: 'Method not allowed.' });
+    sendJson(res, 405, { error: 'Method not allowed.' });
     return;
   }
 
   try {
-    const body = parseJsonBody(req);
+    const body = await readBody(req);
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password.trim() : '';
 
     if (!EMAIL_REGEX.test(email) || !password) {
-      res.status(400).json({ error: 'Please enter both a valid email and password.' });
+      sendJson(res, 400, { error: 'Please enter both a valid email and password.' });
       return;
     }
 
     const rateKey = `${getClientIp(req)}:${email}`;
     if (!checkRateLimit(rateKey)) {
-      res.status(429).json({ error: 'Too many login attempts. Please wait a minute and try again.' });
+      sendJson(res, 429, { error: 'Too many login attempts. Please wait a minute and try again.' });
       return;
     }
 
-    const envPassword = getEnvAdminPassword();
+    const envEmail = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
+    const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
+
     if (!envPassword) {
-      res.status(503).json({
+      sendJson(res, 503, {
         error: 'Login is locked until ADMIN_PASSWORD is set in Vercel Environment Variables.',
       });
       return;
     }
 
-    const emailOk = safeStringEqual(email, getAllowedAdminEmail());
+    const emailOk = safeStringEqual(email, envEmail);
     const passwordOk = safeStringEqual(password, envPassword);
 
     if (!emailOk || !passwordOk) {
-      res.status(401).json({ error: 'Invalid email or password.' });
+      sendJson(res, 401, { error: 'Invalid email or password.' });
       return;
     }
 
-    clearRateLimit(rateKey);
+    loginAttempts.delete(rateKey);
     const token = signToken(ADMIN_ID);
-    res.status(200).json({
+    sendJson(res, 200, {
       token,
-      user: buildPublicAdmin(),
+      user: {
+        id: ADMIN_ID,
+        fullName: 'ABUBAKKAR',
+        email: envEmail,
+        accountType: 'raw',
+        mode: 'live',
+        country: 'Bangladesh',
+        createdAt: new Date().toISOString(),
+      },
     });
   } catch {
-    res.status(500).json({ error: 'Unable to log in right now. Please try again.' });
+    sendJson(res, 500, { error: 'Unable to log in right now. Please try again.' });
   }
 }
