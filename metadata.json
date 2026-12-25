@@ -1,0 +1,6 @@
+{
+  "name": "AVO Markets",
+  "description": "Global CFD broker landing page featuring live-style market previews, account comparison, interactive mobile trading mockup, and copy trading.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
