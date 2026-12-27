@@ -2,11 +2,13 @@ import { useState, useRef, useEffect } from 'react';
 import {
   ArrowDownUp,
   ArrowRight,
+  ArrowUpRight,
   Bell,
   Check,
   CheckCircle2,
   ChevronDown,
   Clock,
+  Copy,
   Download,
   LogOut,
   Menu,
@@ -116,6 +118,7 @@ type ActionDialog =
   | { type: 'deposit' | 'withdraw' | 'transfer' | 'verification' | 'twofa' | 'privacy' | 'smartbot' | 'news'; newsId?: string };
 
 type TransferDirection = 'wallet-to-copy' | 'copy-to-wallet';
+type DepositNetwork = 'USDT' | 'BNB';
 
 interface TransferRecord {
   id: string;
@@ -124,14 +127,36 @@ interface TransferRecord {
   createdAt: string;
 }
 
+interface DepositRecord {
+  id: string;
+  network: DepositNetwork;
+  address: string;
+  amount: number;
+  status: 'Pending';
+  createdAt: string;
+}
+
+interface WithdrawalRecord {
+  id: string;
+  network: DepositNetwork;
+  address: string;
+  amount: number;
+  status: 'Pending';
+  createdAt: string;
+}
+
 interface StoredWalletState {
   walletBalance: number;
   copyBalance: number;
   transfers: TransferRecord[];
+  deposits: DepositRecord[];
+  withdrawals: WithdrawalRecord[];
 }
 
 const WALLET_STORAGE_KEY = 'avo_dashboard_wallet_v1';
 const INITIAL_WALLET_BALANCE = 100;
+const DEPOSIT_ADDRESS = '0x7935e750b14a1dc42e6613962c45920c5762c998';
+const BEP20_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
 
 function loadWalletState(): StoredWalletState {
   try {
@@ -158,12 +183,48 @@ function loadWalletState(): StoredWalletState {
               )
           )
         : [];
-      return { walletBalance: w, copyBalance: c, transfers: t };
+      const d = Array.isArray(parsed.deposits)
+        ? parsed.deposits.filter(
+            (item): item is DepositRecord =>
+              Boolean(
+                item &&
+                  typeof item.id === 'string' &&
+                  (item.network === 'USDT' || item.network === 'BNB') &&
+                  typeof item.address === 'string' &&
+                  typeof item.amount === 'number' &&
+                  Number.isFinite(item.amount) &&
+                  item.amount > 0 &&
+                  typeof item.createdAt === 'string'
+              )
+          )
+        : [];
+      const wd = Array.isArray(parsed.withdrawals)
+        ? parsed.withdrawals.filter(
+            (item): item is WithdrawalRecord =>
+              Boolean(
+                item &&
+                  typeof item.id === 'string' &&
+                  (item.network === 'USDT' || item.network === 'BNB') &&
+                  typeof item.address === 'string' &&
+                  typeof item.amount === 'number' &&
+                  Number.isFinite(item.amount) &&
+                  item.amount > 0 &&
+                  typeof item.createdAt === 'string'
+              )
+          )
+        : [];
+      return { walletBalance: w, copyBalance: c, transfers: t, deposits: d, withdrawals: wd };
     }
   } catch {
     // Ignore storage read errors and use defaults.
   }
-  return { walletBalance: INITIAL_WALLET_BALANCE, copyBalance: 0, transfers: [] };
+  return {
+    walletBalance: INITIAL_WALLET_BALANCE,
+    copyBalance: 0,
+    transfers: [],
+    deposits: [],
+    withdrawals: [],
+  };
 }
 
 function roundMoney(value: number): number {
@@ -215,6 +276,18 @@ export function Dashboard({
     direction: TransferDirection;
   } | null>(null);
 
+  const [depositNetwork, setDepositNetwork] = useState<DepositNetwork | null>(null);
+  const [depositAmountInput, setDepositAmountInput] = useState('');
+  const [depositError, setDepositError] = useState('');
+  const [depositCopied, setDepositCopied] = useState(false);
+  const [depositSuccess, setDepositSuccess] = useState<DepositRecord | null>(null);
+
+  const [withdrawNetwork, setWithdrawNetwork] = useState<DepositNetwork | null>(null);
+  const [withdrawAddress, setWithdrawAddress] = useState('');
+  const [withdrawAmountInput, setWithdrawAmountInput] = useState('');
+  const [withdrawError, setWithdrawError] = useState('');
+  const [withdrawSuccess, setWithdrawSuccess] = useState<WithdrawalRecord | null>(null);
+
   const langRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLDivElement>(null);
   const newsRef = useRef<HTMLDivElement>(null);
@@ -263,8 +336,161 @@ export function Dashboard({
     parsedTransferAmount > 0 &&
     roundMoney(parsedTransferAmount) <= roundMoney(sourceBalance);
 
+  const parsedDepositAmount = Number(depositAmountInput);
+  const isValidDepositAmount =
+    depositAmountInput.trim() !== '' &&
+    Number.isFinite(parsedDepositAmount) &&
+    parsedDepositAmount > 0;
+
+  const openDepositDialog = () => {
+    setDepositNetwork(null);
+    setDepositAmountInput('');
+    setDepositError('');
+    setDepositCopied(false);
+    setDepositSuccess(null);
+    setDialog({ type: 'deposit' });
+  };
+
+  const handleCopyDepositAddress = () => {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(DEPOSIT_ADDRESS).catch(() => {});
+    }
+    setDepositCopied(true);
+    window.setTimeout(() => setDepositCopied(false), 2000);
+  };
+
+  const handleSubmitDeposit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!depositNetwork) {
+      setDepositError('Please select a network (USDT or BNB).');
+      return;
+    }
+    const amount = roundMoney(Number(depositAmountInput));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setDepositError('Please enter a valid deposit amount greater than 0.');
+      return;
+    }
+    const record: DepositRecord = {
+      id: `DEP-${Date.now().toString(36).toUpperCase()}`,
+      network: depositNetwork,
+      address: DEPOSIT_ADDRESS,
+      amount,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+    };
+    setWalletState((prev) => ({
+      ...prev,
+      deposits: [record, ...prev.deposits].slice(0, 20),
+    }));
+    setDepositError('');
+    setDepositAmountInput('');
+    setDepositSuccess(record);
+  };
+
+  const parsedWithdrawAmount = Number(withdrawAmountInput);
+  const trimmedWithdrawAddress = withdrawAddress.trim();
+  const isValidWithdrawForm =
+    Boolean(withdrawNetwork) &&
+    BEP20_ADDRESS_REGEX.test(trimmedWithdrawAddress) &&
+    withdrawAmountInput.trim() !== '' &&
+    Number.isFinite(parsedWithdrawAmount) &&
+    parsedWithdrawAmount > 0 &&
+    roundMoney(parsedWithdrawAmount) <= roundMoney(walletState.walletBalance);
+
+  const openWithdrawDialog = () => {
+    setWithdrawNetwork(null);
+    setWithdrawAddress('');
+    setWithdrawAmountInput('');
+    setWithdrawError('');
+    setWithdrawSuccess(null);
+    setDialog({ type: 'withdraw' });
+  };
+
+  const handleSelectWithdrawPercent = (pct: number) => {
+    if (walletState.walletBalance <= 0) {
+      setWithdrawAmountInput('0.00');
+      setWithdrawError('No available balance in your Wallet.');
+      return;
+    }
+    const amt = roundMoney(walletState.walletBalance * pct);
+    setWithdrawAmountInput(amt.toFixed(2));
+    setWithdrawError('');
+  };
+
+  const handleSubmitWithdraw = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!withdrawNetwork) {
+      setWithdrawError('Please select a network (USDT or BNB).');
+      return;
+    }
+    if (!BEP20_ADDRESS_REGEX.test(trimmedWithdrawAddress)) {
+      setWithdrawError('Please enter a valid BEP20 wallet address (0x... 42 characters).');
+      return;
+    }
+    const amount = roundMoney(Number(withdrawAmountInput));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setWithdrawError('Please enter a valid withdrawal amount greater than 0.');
+      return;
+    }
+    if (amount > roundMoney(walletState.walletBalance)) {
+      setWithdrawError(
+        `Insufficient balance. Available: ${formatMoney(symbol, walletState.walletBalance)}.`
+      );
+      return;
+    }
+
+    const record: WithdrawalRecord = {
+      id: `WDR-${Date.now().toString(36).toUpperCase()}`,
+      network: withdrawNetwork,
+      address: trimmedWithdrawAddress,
+      amount,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+    };
+
+    setWalletState((prev) => ({
+      ...prev,
+      walletBalance: roundMoney(prev.walletBalance - amount),
+      withdrawals: [record, ...prev.withdrawals].slice(0, 20),
+    }));
+    setWithdrawError('');
+    setWithdrawAddress('');
+    setWithdrawAmountInput('');
+    setWithdrawSuccess(record);
+  };
+
+  const recentActivity = [
+    ...walletState.deposits.map((d) => ({
+      kind: 'deposit' as const,
+      id: d.id,
+      amount: d.amount,
+      createdAt: d.createdAt,
+      network: d.network,
+      address: d.address,
+    })),
+    ...walletState.withdrawals.map((w) => ({
+      kind: 'withdrawal' as const,
+      id: w.id,
+      amount: w.amount,
+      createdAt: w.createdAt,
+      network: w.network,
+      address: w.address,
+    })),
+    ...walletState.transfers.map((t) => ({
+      kind: 'transfer' as const,
+      id: t.id,
+      amount: t.amount,
+      createdAt: t.createdAt,
+      direction: t.direction,
+    })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
   const openTransferDialog = () => {
-    setTransferDirection('wallet-to-copy');
+    setTransferDirection(
+      walletState.walletBalance <= 0 && walletState.copyBalance > 0
+        ? 'copy-to-wallet'
+        : 'wallet-to-copy'
+    );
     setTransferAmountInput('');
     setTransferError('');
     setTransferSuccess(null);
@@ -322,6 +548,7 @@ export function Dashboard({
     };
 
     setWalletState((prev) => ({
+      ...prev,
       walletBalance: nextWallet,
       copyBalance: nextCopy,
       transfers: [record, ...prev.transfers].slice(0, 20),
@@ -509,9 +736,15 @@ export function Dashboard({
               <div className="mt-1 text-[34px] sm:text-[38px] font-extrabold leading-none tracking-[-0.03em] tabular-nums text-[#091124]">
                 {formattedTotal}
               </div>
-              <div className="mt-3 text-[12px] text-slate-500">Available</div>
+              <div className="mt-3 text-[12px] text-slate-500">
+                {walletState.walletBalance <= 0 && walletState.copyBalance > 0
+                  ? 'Copy Trading (CT-930774)'
+                  : 'Available'}
+              </div>
               <div className="text-[14px] font-bold tabular-nums text-[#091124]">
-                {formattedWallet}
+                {walletState.walletBalance <= 0 && walletState.copyBalance > 0
+                  ? formattedCopy
+                  : formattedWallet}
               </div>
             </div>
 
@@ -541,7 +774,7 @@ export function Dashboard({
           <div className="mt-5 space-y-2.5">
             <button
               type="button"
-              onClick={() => setDialog({ type: 'deposit' })}
+              onClick={openDepositDialog}
               className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] active:scale-[0.99] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-2 transition-all shadow-[0_6px_16px_rgba(26,101,255,0.22)]"
             >
               <Download className="w-4 h-4" />
@@ -551,8 +784,8 @@ export function Dashboard({
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setDialog({ type: 'withdraw' })}
-                className="py-2.5 rounded-xl bg-[#f2f4f8] hover:bg-[#e7ebf2] text-slate-500 text-[13.5px] font-semibold transition-colors"
+                onClick={openWithdrawDialog}
+                className="py-2.5 rounded-xl bg-[#f2f4f8] hover:bg-[#e7ebf2] text-[#091124] text-[13.5px] font-semibold transition-colors"
               >
                 Withdraw
               </button>
@@ -908,20 +1141,22 @@ export function Dashboard({
           </div>
 
           <div className="mt-4 divide-y divide-slate-100">
-            <div className="py-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <FlagCircle code="US" size="md" />
-                <div className="min-w-0">
-                  <div className="text-[14px] font-semibold text-[#091124]">
-                    Account balance
+            {(walletState.walletBalance > 0 || walletState.copyBalance <= 0) && (
+              <div className="py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <FlagCircle code="US" size="md" />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold text-[#091124]">
+                      Account balance
+                    </div>
+                    <div className="text-[12px] text-slate-500">Wallet</div>
                   </div>
-                  <div className="text-[12px] text-slate-500">Wallet</div>
                 </div>
+                <span className="text-[14.5px] font-bold tabular-nums text-[#091124]">
+                  {formattedWallet}
+                </span>
               </div>
-              <span className="text-[14.5px] font-bold tabular-nums text-[#091124]">
-                {formattedWallet}
-              </span>
-            </div>
+            )}
 
             <div className="py-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -1001,22 +1236,22 @@ export function Dashboard({
         <section className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-[16px] font-bold text-[#091124]">Recent transactions</h2>
-            {walletState.transfers.length > 0 && (
+            {recentActivity.length > 0 && (
               <button
                 type="button"
-                onClick={openTransferDialog}
+                onClick={openDepositDialog}
                 className="text-[12.5px] font-semibold text-[#1a65ff] hover:underline"
               >
-                New transfer
+                New deposit
               </button>
             )}
           </div>
-          {walletState.transfers.length === 0 ? (
+          {recentActivity.length === 0 ? (
             <p className="mt-2.5 text-[13px] text-slate-500">
               No transactions yet.{' '}
               <button
                 type="button"
-                onClick={() => setDialog({ type: 'deposit' })}
+                onClick={openDepositDialog}
                 className="font-semibold text-[#1a65ff] hover:underline"
               >
                 Make your first deposit
@@ -1024,16 +1259,76 @@ export function Dashboard({
             </p>
           ) : (
             <div className="mt-3 divide-y divide-slate-100">
-              {walletState.transfers.slice(0, 5).map((tx) => {
-                const toCopy = tx.direction === 'wallet-to-copy';
-                const txDate = new Date(tx.createdAt).toLocaleString('en-US', {
+              {recentActivity.slice(0, 6).map((item) => {
+                const txDate = new Date(item.createdAt).toLocaleString('en-US', {
                   month: 'short',
                   day: 'numeric',
                   hour: '2-digit',
                   minute: '2-digit',
                 });
+                if (item.kind === 'deposit') {
+                  const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
+                  return (
+                    <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-full bg-[#eef4ff] text-[#1a65ff] inline-flex items-center justify-center shrink-0">
+                          <Download className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold text-[#091124] truncate">
+                            Deposit · {item.network}
+                          </div>
+                          <div className="text-[11.5px] text-slate-500 flex items-center gap-1.5">
+                            <span className="font-mono">{shortAddr}</span>
+                            <span>·</span>
+                            <span>{txDate}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[13.5px] font-bold tabular-nums text-[#091124]">
+                          {formatMoney(symbol, item.amount)}
+                        </div>
+                        <div className="text-[11px] font-semibold text-amber-600">
+                          Pending
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+                if (item.kind === 'withdrawal') {
+                  const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
+                  return (
+                    <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-full bg-rose-50 text-rose-600 inline-flex items-center justify-center shrink-0">
+                          <ArrowUpRight className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold text-[#091124] truncate">
+                            Withdraw · {item.network}
+                          </div>
+                          <div className="text-[11.5px] text-slate-500 flex items-center gap-1.5">
+                            <span className="font-mono">{shortAddr}</span>
+                            <span>·</span>
+                            <span>{txDate}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[13.5px] font-bold tabular-nums text-[#091124]">
+                          -{formatMoney(symbol, item.amount)}
+                        </div>
+                        <div className="text-[11px] font-semibold text-amber-600">
+                          Pending
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+                const toCopy = item.direction === 'wallet-to-copy';
                 return (
-                  <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
+                  <div key={item.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 inline-flex items-center justify-center shrink-0">
                         <ArrowDownUp className="w-4 h-4" />
@@ -1051,7 +1346,7 @@ export function Dashboard({
                     </div>
                     <div className="text-right shrink-0">
                       <div className="text-[13.5px] font-bold tabular-nums text-[#091124]">
-                        {formatMoney(symbol, tx.amount)}
+                        {formatMoney(symbol, item.amount)}
                       </div>
                       <div className="text-[11px] font-semibold text-emerald-600">
                         Completed
@@ -1117,27 +1412,445 @@ export function Dashboard({
 
             <div className="mt-4 text-[13.5px] leading-[1.6] text-slate-600">
               {dialog.type === 'deposit' && (
-                <div className="space-y-2.5">
-                  <div className="inline-flex items-center gap-1.5 text-[#1a65ff] font-semibold text-[13px]">
-                    <Clock className="w-4 h-4" />
-                    <span>Forex market notice</span>
+                depositSuccess ? (
+                  <div className="py-2 space-y-4">
+                    <div className="flex flex-col items-center text-center gap-2">
+                      <span className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
+                        <CheckCircle2 className="w-6 h-6" />
+                      </span>
+                      <div className="text-[16px] font-extrabold text-[#091124]">
+                        Deposit submitted
+                      </div>
+                      <p className="text-[13px] text-slate-500">
+                        Your deposit request for{' '}
+                        <strong className="text-[#091124] tabular-nums">
+                          {formatMoney(symbol, depositSuccess.amount)}
+                        </strong>{' '}
+                        via <strong className="text-[#091124]">{depositSuccess.network}</strong>{' '}
+                        has been received.
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 p-3.5 space-y-2 text-[12.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Network</span>
+                        <span className="font-bold text-[#091124]">
+                          {depositSuccess.network} (BEP20)
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Amount</span>
+                        <span className="font-bold tabular-nums text-[#091124]">
+                          {formatMoney(symbol, depositSuccess.amount)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Status</span>
+                        <span className="font-semibold text-amber-600">
+                          Pending confirmation
+                        </span>
+                      </div>
+                      <div className="pt-2 border-t border-slate-200/80">
+                        <div className="text-[11px] text-slate-500 mb-1">Address</div>
+                        <div className="font-mono text-[11px] text-[#091124] break-all">
+                          {depositSuccess.address}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDepositSuccess(null);
+                        setDepositNetwork(null);
+                        setDepositAmountInput('');
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[13.5px] font-semibold transition-colors"
+                    >
+                      Make another deposit
+                    </button>
                   </div>
-                  <p>
-                    You will be able to deposit once the forex market opens.
-                  </p>
-                </div>
+                ) : (
+                  <form onSubmit={handleSubmitDeposit} className="space-y-4">
+                    {/* Step 1: Select Network */}
+                    <div>
+                      <label className="block text-[12.5px] font-semibold text-[#091124] mb-2">
+                        Select network
+                      </label>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {(['USDT', 'BNB'] as const).map((net) => {
+                          const selected = depositNetwork === net;
+                          return (
+                            <button
+                              key={net}
+                              type="button"
+                              onClick={() => {
+                                setDepositNetwork(net);
+                                setDepositError('');
+                              }}
+                              className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                                selected
+                                  ? 'border-[#1a65ff] bg-[#eef4ff] ring-2 ring-[#1a65ff]/15'
+                                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span
+                                className={`w-8 h-8 rounded-full font-extrabold text-[13px] inline-flex items-center justify-center shrink-0 ${
+                                  net === 'USDT'
+                                    ? 'bg-emerald-500 text-white'
+                                    : 'bg-amber-400 text-[#091124]'
+                                }`}
+                              >
+                                {net === 'USDT' ? 'T' : 'B'}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[13.5px] font-bold text-[#091124] leading-tight">
+                                  {net}
+                                </div>
+                                <div className="text-[11px] text-slate-500">BEP20</div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Step 2 & 3: Address & Amount appear after selecting a network */}
+                    {depositNetwork && (
+                      <>
+                        <div className="rounded-xl border border-slate-200 bg-[#f8faff] p-3.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold text-[#091124]">
+                              {depositNetwork} deposit address
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCopyDepositAddress}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
+                                depositCopied
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-white text-[#1a65ff] border border-slate-200 hover:bg-[#eef4ff]'
+                              }`}
+                            >
+                              {depositCopied ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2 font-mono text-[11.5px] text-[#091124] break-all select-all">
+                            {DEPOSIT_ADDRESS}
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Send only {depositNetwork} (BEP20) to this address.
+                          </p>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="deposit-amount"
+                            className="block text-[12.5px] font-semibold text-[#091124] mb-1.5"
+                          >
+                            Amount ({currency})
+                          </label>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-3.5 text-[15px] font-bold text-slate-400 pointer-events-none">
+                              {symbol}
+                            </span>
+                            <input
+                              id="deposit-amount"
+                              type="number"
+                              inputMode="decimal"
+                              step="0.01"
+                              min="0"
+                              placeholder="0.00"
+                              value={depositAmountInput}
+                              onChange={(e) => {
+                                setDepositAmountInput(e.target.value);
+                                setDepositError('');
+                              }}
+                              className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[16px] font-bold tabular-nums text-[#091124] transition-all"
+                            />
+                          </div>
+
+                          <div className="mt-2 grid grid-cols-4 gap-1.5">
+                            {[50, 100, 250, 500].map((amt) => (
+                              <button
+                                key={amt}
+                                type="button"
+                                onClick={() => {
+                                  setDepositAmountInput(amt.toFixed(2));
+                                  setDepositError('');
+                                }}
+                                className="py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#eef4ff] hover:border-[#1a65ff]/40 hover:text-[#1a65ff] text-[11.5px] font-semibold text-slate-600 transition-colors"
+                              >
+                                {symbol}{amt}
+                              </button>
+                            ))}
+                          </div>
+
+                          {depositError && (
+                            <p className="mt-2 text-[12px] font-medium text-rose-600">
+                              {depositError}
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={!isValidDepositAmount}
+                          className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] disabled:opacity-45 disabled:hover:bg-[#1a65ff] text-white text-[14px] font-semibold transition-all shadow-[0_6px_16px_rgba(26,101,255,0.2)]"
+                        >
+                          Submit
+                        </button>
+                      </>
+                    )}
+                  </form>
+                )
               )}
               {dialog.type === 'withdraw' && (
-                <div className="space-y-2.5">
-                  <div className="inline-flex items-center gap-1.5 text-[#1a65ff] font-semibold text-[13px]">
-                    <Clock className="w-4 h-4" />
-                    <span>Verification under review</span>
+                withdrawSuccess ? (
+                  <div className="py-2 space-y-4">
+                    <div className="flex flex-col items-center text-center gap-2">
+                      <span className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
+                        <CheckCircle2 className="w-6 h-6" />
+                      </span>
+                      <div className="text-[16px] font-extrabold text-[#091124]">
+                        Withdrawal submitted
+                      </div>
+                      <p className="text-[13px] text-slate-500">
+                        Your withdrawal request for{' '}
+                        <strong className="text-[#091124] tabular-nums">
+                          {formatMoney(symbol, withdrawSuccess.amount)}
+                        </strong>{' '}
+                        via <strong className="text-[#091124]">{withdrawSuccess.network}</strong>{' '}
+                        is being processed.
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 p-3.5 space-y-2 text-[12.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Network</span>
+                        <span className="font-bold text-[#091124]">
+                          {withdrawSuccess.network} (BEP20)
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Amount</span>
+                        <span className="font-bold tabular-nums text-[#091124]">
+                          {formatMoney(symbol, withdrawSuccess.amount)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Remaining Wallet</span>
+                        <span className="font-bold tabular-nums text-[#091124]">
+                          {formattedWallet}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Status</span>
+                        <span className="font-semibold text-amber-600">
+                          Pending review
+                        </span>
+                      </div>
+                      <div className="pt-2 border-t border-slate-200/80">
+                        <div className="text-[11px] text-slate-500 mb-1">Destination address</div>
+                        <div className="font-mono text-[11px] text-[#091124] break-all">
+                          {withdrawSuccess.address}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWithdrawSuccess(null);
+                        setWithdrawNetwork(null);
+                        setWithdrawAddress('');
+                        setWithdrawAmountInput('');
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[13.5px] font-semibold transition-colors"
+                    >
+                      Make another withdrawal
+                    </button>
                   </div>
-                  <p>
-                    Your verification is currently being reviewed. Withdrawals will be
-                    available once your verification is complete.
-                  </p>
-                </div>
+                ) : (
+                  <form onSubmit={handleSubmitWithdraw} className="space-y-4">
+                    {/* Available Wallet balance strip */}
+                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 px-3.5 py-2.5 flex items-center justify-between text-[12.5px]">
+                      <span className="text-slate-500">Available (Wallet)</span>
+                      <span className="font-bold tabular-nums text-[#091124]">
+                        {formattedWallet}
+                      </span>
+                    </div>
+
+                    {/* Step 1: Select Network */}
+                    <div>
+                      <label className="block text-[12.5px] font-semibold text-[#091124] mb-2">
+                        Select network
+                      </label>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {(['USDT', 'BNB'] as const).map((net) => {
+                          const selected = withdrawNetwork === net;
+                          return (
+                            <button
+                              key={net}
+                              type="button"
+                              onClick={() => {
+                                setWithdrawNetwork(net);
+                                setWithdrawError('');
+                              }}
+                              className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                                selected
+                                  ? 'border-[#1a65ff] bg-[#eef4ff] ring-2 ring-[#1a65ff]/15'
+                                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span
+                                className={`w-8 h-8 rounded-full font-extrabold text-[13px] inline-flex items-center justify-center shrink-0 ${
+                                  net === 'USDT'
+                                    ? 'bg-emerald-500 text-white'
+                                    : 'bg-amber-400 text-[#091124]'
+                                }`}
+                              >
+                                {net === 'USDT' ? 'T' : 'B'}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[13.5px] font-bold text-[#091124] leading-tight">
+                                  {net}
+                                </div>
+                                <div className="text-[11px] text-slate-500">BEP20</div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {withdrawNetwork && (
+                      <>
+                        {/* Step 2: Destination Wallet Address */}
+                        <div>
+                          <label
+                            htmlFor="withdraw-address"
+                            className="block text-[12.5px] font-semibold text-[#091124] mb-1.5"
+                          >
+                            {withdrawNetwork} wallet address (BEP20)
+                          </label>
+                          <input
+                            id="withdraw-address"
+                            type="text"
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder="0x..."
+                            value={withdrawAddress}
+                            onChange={(e) => {
+                              setWithdrawAddress(e.target.value);
+                              setWithdrawError('');
+                            }}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[13px] font-mono text-[#091124] transition-all"
+                          />
+                        </div>
+
+                        {/* Step 3: Amount */}
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label
+                              htmlFor="withdraw-amount"
+                              className="text-[12.5px] font-semibold text-[#091124]"
+                            >
+                              Amount ({currency})
+                            </label>
+                            <span className="text-[11.5px] text-slate-500 tabular-nums">
+                              Max: {formattedWallet}
+                            </span>
+                          </div>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-3.5 text-[15px] font-bold text-slate-400 pointer-events-none">
+                              {symbol}
+                            </span>
+                            <input
+                              id="withdraw-amount"
+                              type="number"
+                              inputMode="decimal"
+                              step="0.01"
+                              min="0"
+                              placeholder="0.00"
+                              value={withdrawAmountInput}
+                              onChange={(e) => {
+                                setWithdrawAmountInput(e.target.value);
+                                setWithdrawError('');
+                              }}
+                              className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[16px] font-bold tabular-nums text-[#091124] transition-all"
+                            />
+                          </div>
+
+                          <div className="mt-2 grid grid-cols-4 gap-1.5">
+                            {[
+                              { label: '25%', pct: 0.25 },
+                              { label: '50%', pct: 0.5 },
+                              { label: '75%', pct: 0.75 },
+                              { label: 'MAX', pct: 1 },
+                            ].map((opt) => (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() => handleSelectWithdrawPercent(opt.pct)}
+                                className="py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#eef4ff] hover:border-[#1a65ff]/40 hover:text-[#1a65ff] text-[11.5px] font-semibold text-slate-600 transition-colors"
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {withdrawError && (
+                            <p className="mt-2 text-[12px] font-medium text-rose-600">
+                              {withdrawError}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Summary */}
+                        <div className="rounded-xl bg-[#f4f6fa] px-3.5 py-2.5 space-y-1.5 text-[12px]">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-500">Network fee</span>
+                            <span className="font-semibold text-emerald-600">
+                              {formatMoney(symbol, 0)}
+                            </span>
+                          </div>
+                          {isValidWithdrawForm && (
+                            <div className="pt-1.5 mt-1 border-t border-slate-200/80 flex items-center justify-between">
+                              <span className="text-slate-500">Remaining Wallet balance</span>
+                              <span className="font-bold tabular-nums text-[#091124]">
+                                {formatMoney(
+                                  symbol,
+                                  roundMoney(walletState.walletBalance - parsedWithdrawAmount)
+                                )}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={!isValidWithdrawForm}
+                          className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] disabled:opacity-45 disabled:hover:bg-[#1a65ff] text-white text-[14px] font-semibold transition-all shadow-[0_6px_16px_rgba(26,101,255,0.2)]"
+                        >
+                          {isValidWithdrawForm
+                            ? `Withdraw ${formatMoney(symbol, roundMoney(parsedWithdrawAmount))}`
+                            : 'Submit withdrawal'}
+                        </button>
+                      </>
+                    )}
+                  </form>
+                )
               )}
               {dialog.type === 'transfer' && (
                 transferSuccess ? (
@@ -1161,12 +1874,14 @@ export function Dashboard({
                     </div>
 
                     <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 p-3.5 space-y-2 text-[12.5px]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Account balance (Wallet)</span>
-                        <span className="font-bold tabular-nums text-[#091124]">
-                          {formattedWallet}
-                        </span>
-                      </div>
+                      {walletState.walletBalance > 0 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-500">Account balance (Wallet)</span>
+                          <span className="font-bold tabular-nums text-[#091124]">
+                            {formattedWallet}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-500">Copy Trading (CT-930774)</span>
                         <span className="font-bold tabular-nums text-[#091124]">
@@ -1211,14 +1926,16 @@ export function Dashboard({
                             </div>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <div className="text-[10.5px] text-slate-400">Available</div>
-                          <div className="text-[13px] font-bold tabular-nums text-[#091124]">
-                            {transferDirection === 'wallet-to-copy'
-                              ? formattedWallet
-                              : formattedCopy}
+                        {!(transferDirection === 'wallet-to-copy' && walletState.walletBalance <= 0) && (
+                          <div className="text-right shrink-0">
+                            <div className="text-[10.5px] text-slate-400">Available</div>
+                            <div className="text-[13px] font-bold tabular-nums text-[#091124]">
+                              {transferDirection === 'wallet-to-copy'
+                                ? formattedWallet
+                                : formattedCopy}
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
 
                       <button
@@ -1248,14 +1965,16 @@ export function Dashboard({
                             </div>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <div className="text-[10.5px] text-slate-400">Balance</div>
-                          <div className="text-[13px] font-bold tabular-nums text-[#091124]">
-                            {transferDirection === 'wallet-to-copy'
-                              ? formattedCopy
-                              : formattedWallet}
+                        {!(transferDirection === 'copy-to-wallet' && walletState.walletBalance <= 0) && (
+                          <div className="text-right shrink-0">
+                            <div className="text-[10.5px] text-slate-400">Balance</div>
+                            <div className="text-[13px] font-bold tabular-nums text-[#091124]">
+                              {transferDirection === 'wallet-to-copy'
+                                ? formattedCopy
+                                : formattedWallet}
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     </div>
 
