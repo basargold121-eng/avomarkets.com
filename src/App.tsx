@@ -14,7 +14,7 @@ import { Dashboard } from './components/Dashboard';
 import type { AccountType } from './data/marketsData';
 
 function AppShell() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [language, setLanguage] = useState('EN');
   const [authModal, setAuthModal] = useState<{
     open: boolean;
@@ -36,6 +36,14 @@ function AppShell() {
   const openLogin = () => {
     setAuthModal((prev) => ({ ...prev, open: true, tab: 'login' }));
   };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#f4f6fa] flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-slate-200 border-t-[#1a65ff] animate-spin" />
+      </div>
+    );
+  }
 
   if (user) {
     return (

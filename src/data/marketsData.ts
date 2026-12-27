@@ -69,7 +69,6 @@ export interface CopyStrategy {
 
 export const LANGUAGES = [
   { code: 'EN', label: 'English' },
-  { code: 'BN', label: 'বাংলা' },
   { code: 'ES', label: 'Español' },
   { code: 'DE', label: 'Deutsch' },
 ] as const;

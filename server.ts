@@ -13,9 +13,11 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Signing key reads from environment with a secure in-memory random fallback.
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+// Signing key reads from environment with a deterministic HMAC derived from ADMIN_PASSWORD or random fallback.
+const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+const COOKIE_NAME = 'avo_session';
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 
 function normalizeEnvValue(val: string | undefined): string {
   if (typeof val !== 'string') return '';
@@ -25,6 +27,54 @@ function normalizeEnvValue(val: string | undefined): string {
 // Single authorized login email; password MUST be supplied via server secret ADMIN_PASSWORD.
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
 const ALLOWED_ADMIN_EMAIL = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
+
+function getSessionSecret(): string {
+  const explicit = normalizeEnvValue(process.env.SESSION_SECRET);
+  if (explicit) return explicit;
+  const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
+  if (envPassword) {
+    return crypto
+      .createHmac('sha256', envPassword)
+      .update('avo-markets-session-key-v1')
+      .digest('hex');
+  }
+  return FALLBACK_SECRET;
+}
+
+function getCookieToken(req: Request): string {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return '';
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name === COOKIE_NAME) {
+      const value = part.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return '';
+}
+
+function isAllowedOrigin(req: Request): boolean {
+  const customHeader = req.headers['x-requested-with'];
+  if (typeof customHeader === 'string' && customHeader.length > 0) return true;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const fwdHostRaw = req.headers['x-forwarded-host'];
+    const hostRaw = fwdHostRaw || req.headers.host;
+    const expectedHost = (Array.isArray(hostRaw) ? hostRaw[0] : hostRaw)?.split(',')[0].trim().toLowerCase();
+    return Boolean(expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
+}
 
 interface PublicUser {
   id: string;
@@ -88,7 +138,7 @@ function signToken(userId: string): string {
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const signature = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
@@ -101,7 +151,7 @@ function verifyToken(token: string): TokenPayload | null {
   if (!encodedPayload || !receivedSig) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', getSessionSecret())
     .update(encodedPayload)
     .digest('base64url');
 
@@ -156,11 +206,12 @@ function checkRateLimit(key: string): boolean {
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
+  const bearerToken = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  const token = bearerToken || getCookieToken(req);
+  if (!token) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  const token = header.slice('Bearer '.length).trim();
   const payload = verifyToken(token);
   if (!payload || payload.sub !== ADMIN_ID) {
     res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
@@ -222,6 +273,10 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
     loginAttempts.delete(rateKey);
     const token = signToken(ADMIN_ID);
+    res.setHeader(
+      'Set-Cookie',
+      `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${SESSION_TTL_SECONDS}`
+    );
     res.json({
       token,
       user: buildPublicAdmin(),
@@ -232,13 +287,26 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 });
 
 app.get('/api/auth/me', requireAuth, (_req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ user: buildPublicAdmin() });
 });
 
-app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res: Response) => {
-  if (req.authJti) {
-    revokedTokens.add(req.authJti);
+app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {
+  if (!isAllowedOrigin(req)) {
+    res.status(403).json({ error: 'Invalid request origin.' });
+    return;
   }
+  const header = req.headers.authorization;
+  const bearerToken = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  const token = bearerToken || getCookieToken(req);
+  const payload = token ? verifyToken(token) : null;
+  if (payload?.jti) {
+    revokedTokens.add(payload.jti);
+  }
+  res.setHeader(
+    'Set-Cookie',
+    `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=0`
+  );
   res.json({ ok: true });
 });
 

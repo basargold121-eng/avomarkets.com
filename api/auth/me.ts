@@ -8,6 +8,7 @@ interface VercelRes extends ServerResponse {
 
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
 const ADMIN_ID = 'admin-primary';
+const COOKIE_NAME = 'avo_session';
 const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
 function sendJson(res: VercelRes, code: number, payload: unknown): void {
@@ -27,12 +28,45 @@ function normalizeEnvValue(val: string | undefined): string {
   return val.trim().replace(/^["']|["']$/g, '').trim();
 }
 
+function getSessionSecret(): string {
+  const explicit = normalizeEnvValue(process.env.SESSION_SECRET);
+  if (explicit) return explicit;
+  const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
+  if (envPassword) {
+    return crypto
+      .createHmac('sha256', envPassword)
+      .update('avo-markets-session-key-v1')
+      .digest('hex');
+  }
+  return FALLBACK_SECRET;
+}
+
+function getCookieToken(req: IncomingMessage): string {
+  const rawCookie = req.headers.cookie;
+  const cookieHeader = Array.isArray(rawCookie) ? rawCookie.join('; ') : rawCookie;
+  if (!cookieHeader) return '';
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name === COOKIE_NAME) {
+      const value = part.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return '';
+}
+
 function verifyToken(token: string): { sub: string; exp: number } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encodedPayload, receivedSig] = parts;
   if (!encodedPayload || !receivedSig) return null;
-  const secret = process.env.SESSION_SECRET || FALLBACK_SECRET;
+  const secret = getSessionSecret();
   const expectedSig = crypto
     .createHmac('sha256', secret)
     .update(encodedPayload)
@@ -60,9 +94,11 @@ export default function handler(req: IncomingMessage, res: VercelRes): void {
     sendJson(res, 405, { error: 'Method not allowed.' });
     return;
   }
+  res.setHeader('Cache-Control', 'no-store');
   const raw = req.headers.authorization;
   const header = Array.isArray(raw) ? raw[0] : raw;
-  const token = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  const bearerToken = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  const token = bearerToken || getCookieToken(req);
   const payload = token ? verifyToken(token) : null;
   if (!payload || payload.sub !== ADMIN_ID) {
     sendJson(res, 401, { error: 'Session expired or invalid. Please log in again.' });

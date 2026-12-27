@@ -3,6 +3,7 @@ import {
   useContext,
   useState,
   useCallback,
+  useEffect,
   type ReactNode,
 } from 'react';
 import type { AccountType } from '../data/marketsData';
@@ -20,6 +21,7 @@ export interface AuthUser {
 interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
+  loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   attemptRegister: () => Promise<string>;
   logout: () => Promise<void>;
@@ -28,14 +30,48 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // Keep session bearer token strictly in React memory (not localStorage/sessionStorage).
+  // Keep bearer token only in React memory; persistent sign-in uses the server's HttpOnly cookie.
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setUser(null);
+          return;
+        }
+        const data = (await res.json().catch(() => ({}))) as { user?: AuthUser };
+        if (active && data.user) {
+          setUser(data.user);
+        }
+      })
+      .catch(() => {
+        // Keep user signed out on network failure during initial check.
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'AVO-Client',
+      },
       body: JSON.stringify({ email, password }),
     });
     const rawText = await res.text();
@@ -56,7 +92,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const attemptRegister = useCallback(async (): Promise<string> => {
     const res = await fetch('/api/auth/register', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'AVO-Client',
+      },
       body: JSON.stringify({}),
     });
     const data = await res.json().catch(() => ({}));
@@ -69,12 +108,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const currentToken = token;
     setToken(null);
     setUser(null);
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'AVO-Client',
+    };
     if (currentToken) {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${currentToken}` },
-      }).catch(() => {});
+      headers.Authorization = `Bearer ${currentToken}`;
     }
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+    }).catch(() => {});
   }, [token]);
 
   return (
@@ -82,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         token,
+        loading,
         login,
         attemptRegister,
         logout,

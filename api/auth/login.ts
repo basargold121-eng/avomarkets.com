@@ -12,7 +12,9 @@ interface VercelRes extends ServerResponse {
 
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
 const ADMIN_ID = 'admin-primary';
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const COOKIE_NAME = 'avo_session';
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -35,6 +37,26 @@ function normalizeEnvValue(val: string | undefined): string {
   return val.trim().replace(/^["']|["']$/g, '').trim();
 }
 
+function getSessionSecret(): string {
+  const explicit = normalizeEnvValue(process.env.SESSION_SECRET);
+  if (explicit) return explicit;
+  const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
+  if (envPassword) {
+    return crypto
+      .createHmac('sha256', envPassword)
+      .update('avo-markets-session-key-v1')
+      .digest('hex');
+  }
+  return FALLBACK_SECRET;
+}
+
+function setSessionCookie(res: VercelRes, token: string): void {
+  res.setHeader(
+    'Set-Cookie',
+    `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${SESSION_TTL_SECONDS}`
+  );
+}
+
 function safeStringEqual(a: string, b: string): boolean {
   const bufA = crypto.createHash('sha256').update(a, 'utf8').digest();
   const bufB = crypto.createHash('sha256').update(b, 'utf8').digest();
@@ -43,7 +65,7 @@ function safeStringEqual(a: string, b: string): boolean {
 
 function signToken(userId: string): string {
   const now = Date.now();
-  const secret = process.env.SESSION_SECRET || FALLBACK_SECRET;
+  const secret = getSessionSecret();
   const payload = {
     sub: userId,
     jti: crypto.randomUUID(),
@@ -161,6 +183,7 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
 
     loginAttempts.delete(rateKey);
     const token = signToken(ADMIN_ID);
+    setSessionCookie(res, token);
     sendJson(res, 200, {
       token,
       user: {

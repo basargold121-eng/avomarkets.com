@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import {
+  ArrowDownUp,
   ArrowRight,
   Bell,
   Check,
@@ -114,6 +115,68 @@ type ActionDialog =
   | null
   | { type: 'deposit' | 'withdraw' | 'transfer' | 'verification' | 'twofa' | 'privacy' | 'smartbot' | 'news'; newsId?: string };
 
+type TransferDirection = 'wallet-to-copy' | 'copy-to-wallet';
+
+interface TransferRecord {
+  id: string;
+  direction: TransferDirection;
+  amount: number;
+  createdAt: string;
+}
+
+interface StoredWalletState {
+  walletBalance: number;
+  copyBalance: number;
+  transfers: TransferRecord[];
+}
+
+const WALLET_STORAGE_KEY = 'avo_dashboard_wallet_v1';
+const INITIAL_WALLET_BALANCE = 100;
+
+function loadWalletState(): StoredWalletState {
+  try {
+    const raw = window.localStorage.getItem(WALLET_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredWalletState>;
+      const w = typeof parsed.walletBalance === 'number' && Number.isFinite(parsed.walletBalance) && parsed.walletBalance >= 0
+        ? parsed.walletBalance
+        : INITIAL_WALLET_BALANCE;
+      const c = typeof parsed.copyBalance === 'number' && Number.isFinite(parsed.copyBalance) && parsed.copyBalance >= 0
+        ? parsed.copyBalance
+        : 0;
+      const t = Array.isArray(parsed.transfers)
+        ? parsed.transfers.filter(
+            (item): item is TransferRecord =>
+              Boolean(
+                item &&
+                  typeof item.id === 'string' &&
+                  (item.direction === 'wallet-to-copy' || item.direction === 'copy-to-wallet') &&
+                  typeof item.amount === 'number' &&
+                  Number.isFinite(item.amount) &&
+                  item.amount > 0 &&
+                  typeof item.createdAt === 'string'
+              )
+          )
+        : [];
+      return { walletBalance: w, copyBalance: c, transfers: t };
+    }
+  } catch {
+    // Ignore storage read errors and use defaults.
+  }
+  return { walletBalance: INITIAL_WALLET_BALANCE, copyBalance: 0, transfers: [] };
+}
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function formatMoney(symbol: string, value: number): string {
+  return `${symbol}${value.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export function Dashboard({
   language,
   onChangeLanguage,
@@ -134,9 +197,26 @@ export function Dashboard({
   const [dialog, setDialog] = useState<ActionDialog>(null);
   const [twoFaEnabled, setTwoFaEnabled] = useState(false);
 
+  const [walletState, setWalletState] = useState<StoredWalletState>(() => loadWalletState());
+  const [transferDirection, setTransferDirection] = useState<TransferDirection>('wallet-to-copy');
+  const [transferAmountInput, setTransferAmountInput] = useState('');
+  const [transferError, setTransferError] = useState('');
+  const [transferSuccess, setTransferSuccess] = useState<{
+    amount: number;
+    direction: TransferDirection;
+  } | null>(null);
+
   const langRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLDivElement>(null);
   const newsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(walletState));
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [walletState]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -153,8 +233,87 @@ export function Dashboard({
 
   const displayName = user?.fullName || 'ABUBAKKAR';
   const symbol = currency === 'EUR' ? '€' : '$';
-  const formattedBalance = `${symbol}100.00`;
-  const formattedZero = `${symbol}0.00`;
+  const totalBalance = roundMoney(walletState.walletBalance + walletState.copyBalance);
+  const formattedTotal = formatMoney(symbol, totalBalance);
+  const formattedWallet = formatMoney(symbol, walletState.walletBalance);
+  const formattedCopy = formatMoney(symbol, walletState.copyBalance);
+
+  const sourceBalance =
+    transferDirection === 'wallet-to-copy' ? walletState.walletBalance : walletState.copyBalance;
+  const parsedTransferAmount = Number(transferAmountInput);
+  const isValidTransferAmount =
+    transferAmountInput.trim() !== '' &&
+    Number.isFinite(parsedTransferAmount) &&
+    parsedTransferAmount > 0 &&
+    roundMoney(parsedTransferAmount) <= roundMoney(sourceBalance);
+
+  const openTransferDialog = () => {
+    setTransferDirection('wallet-to-copy');
+    setTransferAmountInput('');
+    setTransferError('');
+    setTransferSuccess(null);
+    setDialog({ type: 'transfer' });
+  };
+
+  const handleSwapTransferDirection = () => {
+    setTransferDirection((prev) =>
+      prev === 'wallet-to-copy' ? 'copy-to-wallet' : 'wallet-to-copy'
+    );
+    setTransferAmountInput('');
+    setTransferError('');
+    setTransferSuccess(null);
+  };
+
+  const handleSelectTransferPercent = (pct: number) => {
+    if (sourceBalance <= 0) {
+      setTransferAmountInput('0.00');
+      setTransferError('No available balance in the selected source account.');
+      return;
+    }
+    const amt = roundMoney(sourceBalance * pct);
+    setTransferAmountInput(amt.toFixed(2));
+    setTransferError('');
+  };
+
+  const handleSubmitTransfer = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = roundMoney(Number(transferAmountInput));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setTransferError('Please enter a valid amount greater than 0.');
+      return;
+    }
+    if (amount > roundMoney(sourceBalance)) {
+      setTransferError(
+        `Insufficient balance. Available: ${formatMoney(symbol, sourceBalance)}.`
+      );
+      return;
+    }
+
+    const nextWallet =
+      transferDirection === 'wallet-to-copy'
+        ? roundMoney(walletState.walletBalance - amount)
+        : roundMoney(walletState.walletBalance + amount);
+    const nextCopy =
+      transferDirection === 'wallet-to-copy'
+        ? roundMoney(walletState.copyBalance + amount)
+        : roundMoney(walletState.copyBalance - amount);
+
+    const record: TransferRecord = {
+      id: `TRF-${Date.now().toString(36).toUpperCase()}`,
+      direction: transferDirection,
+      amount,
+      createdAt: new Date().toISOString(),
+    };
+
+    setWalletState((prev) => ({
+      walletBalance: nextWallet,
+      copyBalance: nextCopy,
+      transfers: [record, ...prev.transfers].slice(0, 20),
+    }));
+    setTransferError('');
+    setTransferAmountInput('');
+    setTransferSuccess({ amount, direction: transferDirection });
+  };
 
   const handleNewsScroll = () => {
     const el = newsRef.current;
@@ -332,11 +491,11 @@ export function Dashboard({
             <div>
               <div className="text-[13px] font-medium text-slate-500">Total value</div>
               <div className="mt-1 text-[34px] sm:text-[38px] font-extrabold leading-none tracking-[-0.03em] tabular-nums text-[#091124]">
-                {formattedBalance}
+                {formattedTotal}
               </div>
               <div className="mt-3 text-[12px] text-slate-500">Available</div>
               <div className="text-[14px] font-bold tabular-nums text-[#091124]">
-                {formattedBalance}
+                {formattedWallet}
               </div>
             </div>
 
@@ -383,7 +542,7 @@ export function Dashboard({
               </button>
               <button
                 type="button"
-                onClick={() => setDialog({ type: 'transfer' })}
+                onClick={openTransferDialog}
                 className="py-2.5 rounded-xl bg-[#f2f4f8] hover:bg-[#e7ebf2] text-[#091124] text-[13.5px] font-semibold transition-colors"
               >
                 Transfer
@@ -510,8 +669,8 @@ export function Dashboard({
                 <h2 className="text-[15.5px] font-bold text-[#091124]">
                   Verification status
                 </h2>
-                <p className="text-[12.5px] text-[#1a65ff] font-medium mt-0.5">
-                  Your level: Under review
+                <p className="text-[12.5px] text-emerald-600 font-semibold mt-0.5">
+                  Your level: Verified
                 </p>
               </div>
               <button
@@ -524,17 +683,15 @@ export function Dashboard({
               </button>
             </div>
 
-            <div className="mt-4 rounded-xl bg-[#eef4ff] border border-[#cfe0ff] px-3.5 py-3 flex items-start gap-2.5 text-[13px] leading-[1.5] text-[#0f3d9e]">
-              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-[#1a65ff]" />
-              <span>
-                Your verification has already been submitted. Please allow up to{' '}
-                <strong className="font-bold">72 hours</strong> for your verification to be
-                completed.
+            <div className="mt-4 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3 flex items-start gap-2.5 text-[13.5px] leading-[1.5] text-emerald-800">
+              <CheckCircle2 className="w-4.5 h-4.5 shrink-0 mt-0.5 text-emerald-600" />
+              <span className="font-semibold">
+                Your account has been successfully verified.
               </span>
             </div>
 
             <div className="mt-4 text-[13px] font-semibold text-[#091124]">
-              Next level: Verified.
+              Account level: Verified
             </div>
 
             <div className="mt-2.5 flex flex-wrap gap-2 text-[12px] font-medium">
@@ -566,20 +723,21 @@ export function Dashboard({
 
             <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-3 text-[13px]">
               <span className="inline-flex items-center gap-2 font-medium text-[#091124] min-w-0 truncate">
-                <CheckCircle2 className="w-4 h-4 text-[#1a65ff] shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="truncate">Identity verification (ID document + selfie)</span>
               </span>
-              <span className="text-[12px] font-semibold text-[#1a65ff] shrink-0">
-                Submitted
+              <span className="text-[12px] font-semibold text-emerald-600 shrink-0">
+                Approved
               </span>
             </div>
 
             <button
               type="button"
               onClick={() => setDialog({ type: 'verification' })}
-              className="mt-4 w-full py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[13.5px] font-semibold text-[#091124] transition-colors"
+              className="mt-4 w-full py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[13.5px] font-semibold text-emerald-700 inline-flex items-center justify-center gap-1.5 transition-colors"
             >
-              Verification submitted
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span>Verified</span>
             </button>
           </section>
         )}
@@ -745,7 +903,7 @@ export function Dashboard({
                 </div>
               </div>
               <span className="text-[14.5px] font-bold tabular-nums text-[#091124]">
-                {formattedBalance}
+                {formattedWallet}
               </span>
             </div>
 
@@ -760,7 +918,7 @@ export function Dashboard({
                 </div>
               </div>
               <span className="text-[14.5px] font-bold tabular-nums text-[#091124]">
-                {formattedZero}
+                {formattedCopy}
               </span>
             </div>
           </div>
@@ -786,7 +944,7 @@ export function Dashboard({
             <h2 className="text-[16px] font-bold text-[#091124]">My copy trading</h2>
             <button
               type="button"
-              onClick={() => setDialog({ type: 'transfer' })}
+              onClick={openTransferDialog}
               className="text-[13px] font-semibold text-[#1a65ff] hover:underline inline-flex items-center gap-1"
             >
               <span>Investor dashboard</span>
@@ -798,42 +956,96 @@ export function Dashboard({
             <div>
               <div className="text-[11.5px] font-medium text-slate-500">Equity</div>
               <div className="mt-1 text-[15px] font-bold tabular-nums text-[#091124]">
-                {formattedZero}
+                {formattedCopy}
               </div>
             </div>
             <div>
               <div className="text-[11.5px] font-medium text-slate-500">PnL</div>
               <div className="mt-1 text-[15px] font-bold tabular-nums text-[#091124] leading-tight">
-                {formattedZero}
+                {formatMoney(symbol, 0)}
                 <div className="text-[12px] font-semibold text-slate-500">(0.00%)</div>
               </div>
             </div>
             <div>
               <div className="text-[11.5px] font-medium text-slate-500">Free balance</div>
               <div className="mt-1 text-[15px] font-bold tabular-nums text-[#091124]">
-                {formattedZero}
+                {formattedCopy}
               </div>
             </div>
           </div>
 
           <p className="mt-3.5 text-[13px] text-slate-500">
-            You are not copying a strategy yet
+            {walletState.copyBalance > 0
+              ? 'Funds are available in CT-930774 and ready for Copy Trading.'
+              : 'You are not copying a strategy yet'}
           </p>
         </section>
 
         {/* Recent transactions Card */}
         <section className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6">
-          <h2 className="text-[16px] font-bold text-[#091124]">Recent transactions</h2>
-          <p className="mt-2.5 text-[13px] text-slate-500">
-            No transactions yet.{' '}
-            <button
-              type="button"
-              onClick={() => setDialog({ type: 'deposit' })}
-              className="font-semibold text-[#1a65ff] hover:underline"
-            >
-              Make your first deposit
-            </button>
-          </p>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[16px] font-bold text-[#091124]">Recent transactions</h2>
+            {walletState.transfers.length > 0 && (
+              <button
+                type="button"
+                onClick={openTransferDialog}
+                className="text-[12.5px] font-semibold text-[#1a65ff] hover:underline"
+              >
+                New transfer
+              </button>
+            )}
+          </div>
+          {walletState.transfers.length === 0 ? (
+            <p className="mt-2.5 text-[13px] text-slate-500">
+              No transactions yet.{' '}
+              <button
+                type="button"
+                onClick={() => setDialog({ type: 'deposit' })}
+                className="font-semibold text-[#1a65ff] hover:underline"
+              >
+                Make your first deposit
+              </button>
+            </p>
+          ) : (
+            <div className="mt-3 divide-y divide-slate-100">
+              {walletState.transfers.slice(0, 5).map((tx) => {
+                const toCopy = tx.direction === 'wallet-to-copy';
+                const txDate = new Date(tx.createdAt).toLocaleString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                return (
+                  <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 inline-flex items-center justify-center shrink-0">
+                        <ArrowDownUp className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[13.5px] font-semibold text-[#091124] truncate">
+                          {toCopy ? 'Wallet → Copy Trading' : 'Copy Trading → Wallet'}
+                        </div>
+                        <div className="text-[11.5px] text-slate-500 flex items-center gap-1.5">
+                          <span className="font-mono">CT-930774</span>
+                          <span>·</span>
+                          <span>{txDate}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[13.5px] font-bold tabular-nums text-[#091124]">
+                        {formatMoney(symbol, tx.amount)}
+                      </div>
+                      <div className="text-[11px] font-semibold text-emerald-600">
+                        Completed
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Legal & Risk Disclaimer matching screenshot footer */}
@@ -912,26 +1124,237 @@ export function Dashboard({
                 </div>
               )}
               {dialog.type === 'transfer' && (
-                <div className="space-y-2.5">
-                  <div className="inline-flex items-center gap-1.5 text-[#1a65ff] font-semibold text-[13px]">
-                    <Clock className="w-4 h-4" />
-                    <span>Forex market notice</span>
+                transferSuccess ? (
+                  <div className="py-2 space-y-4">
+                    <div className="flex flex-col items-center text-center gap-2">
+                      <span className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
+                        <CheckCircle2 className="w-6 h-6" />
+                      </span>
+                      <div className="text-[16px] font-extrabold text-[#091124]">
+                        Transfer completed
+                      </div>
+                      <p className="text-[13px] text-slate-500">
+                        <strong className="text-[#091124] tabular-nums">
+                          {formatMoney(symbol, transferSuccess.amount)}
+                        </strong>{' '}
+                        moved{' '}
+                        {transferSuccess.direction === 'wallet-to-copy'
+                          ? 'from Account balance (Wallet) to Copy Trading (CT-930774).'
+                          : 'from Copy Trading (CT-930774) to Account balance (Wallet).'}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 p-3.5 space-y-2 text-[12.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Account balance (Wallet)</span>
+                        <span className="font-bold tabular-nums text-[#091124]">
+                          {formattedWallet}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Copy Trading (CT-930774)</span>
+                        <span className="font-bold tabular-nums text-[#091124]">
+                          {formattedCopy}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTransferSuccess(null);
+                        setTransferAmountInput('');
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[13.5px] font-semibold transition-colors"
+                    >
+                      Make another transfer
+                    </button>
                   </div>
-                  <p>
-                    You will be able to transfer once the forex market opens.
-                  </p>
-                </div>
+                ) : (
+                  <form onSubmit={handleSubmitTransfer} className="space-y-4">
+                    <p className="text-[12.5px] text-slate-500 -mt-2">
+                      Instant internal transfer · Zero fee
+                    </p>
+
+                    {/* From / To Accounts Card with Swap */}
+                    <div className="relative rounded-2xl border border-slate-200 bg-[#f8faff] overflow-hidden">
+                      <div className="p-3.5 pr-12 flex items-center justify-between gap-3 border-b border-slate-200/80">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FlagCircle code="US" size="md" />
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                              From
+                            </div>
+                            <div className="text-[13.5px] font-bold text-[#091124] truncate">
+                              {transferDirection === 'wallet-to-copy'
+                                ? 'Account balance'
+                                : 'Copy Trading'}
+                            </div>
+                            <div className="text-[11.5px] text-slate-500 font-mono">
+                              {transferDirection === 'wallet-to-copy' ? 'Wallet' : 'CT-930774'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10.5px] text-slate-400">Available</div>
+                          <div className="text-[13px] font-bold tabular-nums text-[#091124]">
+                            {transferDirection === 'wallet-to-copy'
+                              ? formattedWallet
+                              : formattedCopy}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleSwapTransferDirection}
+                        aria-label="Swap source and destination accounts"
+                        title="Swap accounts"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white border border-slate-200 shadow-sm hover:border-[#1a65ff] hover:text-[#1a65ff] text-slate-600 inline-flex items-center justify-center transition-colors z-10"
+                      >
+                        <ArrowDownUp className="w-3.5 h-3.5" />
+                      </button>
+
+                      <div className="p-3.5 pr-12 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FlagCircle code="US" size="md" />
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                              To
+                            </div>
+                            <div className="text-[13.5px] font-bold text-[#091124] truncate">
+                              {transferDirection === 'wallet-to-copy'
+                                ? 'Copy Trading'
+                                : 'Account balance'}
+                            </div>
+                            <div className="text-[11.5px] text-slate-500 font-mono">
+                              {transferDirection === 'wallet-to-copy' ? 'CT-930774' : 'Wallet'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10.5px] text-slate-400">Balance</div>
+                          <div className="text-[13px] font-bold tabular-nums text-[#091124]">
+                            {transferDirection === 'wallet-to-copy'
+                              ? formattedCopy
+                              : formattedWallet}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Amount Input */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label
+                          htmlFor="transfer-amount"
+                          className="text-[12.5px] font-semibold text-[#091124]"
+                        >
+                          Amount ({currency})
+                        </label>
+                        <span className="text-[11.5px] text-slate-500 tabular-nums">
+                          Max: {formatMoney(symbol, sourceBalance)}
+                        </span>
+                      </div>
+                      <div className="relative flex items-center">
+                        <span className="absolute left-3.5 text-[15px] font-bold text-slate-400 pointer-events-none">
+                          {symbol}
+                        </span>
+                        <input
+                          id="transfer-amount"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.01"
+                          min="0"
+                          placeholder="0.00"
+                          value={transferAmountInput}
+                          onChange={(e) => {
+                            setTransferAmountInput(e.target.value);
+                            setTransferError('');
+                          }}
+                          className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[16px] font-bold tabular-nums text-[#091124] transition-all"
+                        />
+                      </div>
+
+                      {/* Quick Select Percentage Chips */}
+                      <div className="mt-2 grid grid-cols-4 gap-1.5">
+                        {[
+                          { label: '25%', pct: 0.25 },
+                          { label: '50%', pct: 0.5 },
+                          { label: '75%', pct: 0.75 },
+                          { label: 'MAX', pct: 1 },
+                        ].map((opt) => (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={() => handleSelectTransferPercent(opt.pct)}
+                            className="py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#eef4ff] hover:border-[#1a65ff]/40 hover:text-[#1a65ff] text-[11.5px] font-semibold text-slate-600 transition-colors"
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {transferError && (
+                        <p className="mt-2 text-[12px] font-medium text-rose-600">
+                          {transferError}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Transfer Summary */}
+                    <div className="rounded-xl bg-[#f4f6fa] px-3.5 py-2.5 space-y-1.5 text-[12px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Transfer fee</span>
+                        <span className="font-semibold text-emerald-600">
+                          {formatMoney(symbol, 0)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Processing time</span>
+                        <span className="font-semibold text-[#091124]">Instant</span>
+                      </div>
+                      {isValidTransferAmount && (
+                        <div className="pt-1.5 mt-1 border-t border-slate-200/80 flex items-center justify-between">
+                          <span className="text-slate-500">
+                            {transferDirection === 'wallet-to-copy'
+                              ? 'New CT-930774 balance'
+                              : 'New Wallet balance'}
+                          </span>
+                          <span className="font-bold tabular-nums text-[#091124]">
+                            {formatMoney(
+                              symbol,
+                              roundMoney(
+                                (transferDirection === 'wallet-to-copy'
+                                  ? walletState.copyBalance
+                                  : walletState.walletBalance) + parsedTransferAmount
+                              )
+                            )}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={!isValidTransferAmount}
+                      className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] disabled:opacity-45 disabled:hover:bg-[#1a65ff] text-white text-[14px] font-semibold transition-all shadow-[0_6px_16px_rgba(26,101,255,0.2)]"
+                    >
+                      {isValidTransferAmount
+                        ? `Transfer ${formatMoney(symbol, roundMoney(parsedTransferAmount))}`
+                        : 'Confirm transfer'}
+                    </button>
+                  </form>
+                )
               )}
               {dialog.type === 'verification' && (
                 <div className="space-y-2.5">
-                  <div className="inline-flex items-center gap-1.5 text-[#1a65ff] font-semibold text-[13px]">
-                    <Clock className="w-4 h-4" />
-                    <span>Already submitted</span>
+                  <div className="inline-flex items-center gap-1.5 text-emerald-600 font-semibold text-[13px]">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Verified · Approved</span>
                   </div>
-                  <p>
-                    Your verification has already been submitted. Please allow up to{' '}
-                    <strong className="text-[#091124]">72 hours</strong> for your
-                    verification to be completed.
+                  <p className="text-[14.5px] font-semibold text-[#091124]">
+                    Your account has been successfully verified.
                   </p>
                 </div>
               )}
