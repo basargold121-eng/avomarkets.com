@@ -25,58 +25,58 @@ export function AccountProfileModal({ open, onClose }: AccountProfileModalProps)
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#061029]/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#030817]/80 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Trader account profile"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-[24px] bg-white border border-slate-200 shadow-2xl p-6 sm:p-7"
+        className="w-full max-w-md rounded-[24px] bg-[#111e42] border border-[#24396b] shadow-2xl p-6 sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="w-11 h-11 rounded-full bg-[#1a65ff] text-white font-bold text-[15px] inline-flex items-center justify-center shrink-0">
-              {initials || 'A'}
+            <span className="w-11 h-11 rounded-full bg-white text-[#07112c] font-extrabold text-[15px] inline-flex items-center justify-center shrink-0">
+              {initials || 'AB'}
             </span>
             <div className="min-w-0">
-              <h3 className="text-[18px] font-extrabold text-[#091124] truncate">
+              <h3 className="text-[18px] font-extrabold text-white truncate">
                 {user.fullName}
               </h3>
-              <p className="text-[13px] text-slate-500 truncate">{user.email}</p>
+              <p className="text-[13px] text-[#8ea2c7] truncate">{user.email}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close profile"
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 inline-flex items-center justify-center text-slate-600 transition-colors shrink-0"
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 inline-flex items-center justify-center text-slate-200 transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="mt-5 rounded-2xl bg-[#f4f7fc] border border-[#e2e9f5] p-4 grid grid-cols-2 gap-y-3 gap-x-4 text-[13px]">
+        <div className="mt-5 rounded-2xl bg-[#0a1533] border border-[#1b2e5b] p-4 grid grid-cols-2 gap-y-3 gap-x-4 text-[13px]">
           <div>
-            <div className="text-slate-500 text-[11.5px]">Account type</div>
-            <div className="font-bold text-[#091124] uppercase mt-0.5">
+            <div className="text-[#8ea2c7] text-[11.5px]">Account type</div>
+            <div className="font-bold text-white uppercase mt-0.5">
               {user.accountType}
             </div>
           </div>
           <div>
-            <div className="text-slate-500 text-[11.5px]">Mode</div>
-            <div className="font-bold text-[#1a65ff] capitalize mt-0.5">
+            <div className="text-[#8ea2c7] text-[11.5px]">Mode</div>
+            <div className="font-bold text-[#22c997] capitalize mt-0.5">
               {user.mode} account
             </div>
           </div>
           <div>
-            <div className="text-slate-500 text-[11.5px]">Country</div>
-            <div className="font-bold text-[#091124] mt-0.5">{user.country}</div>
+            <div className="text-[#8ea2c7] text-[11.5px]">Country</div>
+            <div className="font-bold text-white mt-0.5">{user.country}</div>
           </div>
           <div>
-            <div className="text-slate-500 text-[11.5px]">Joined</div>
-            <div className="font-bold text-[#091124] mt-0.5 tabular-nums">
+            <div className="text-[#8ea2c7] text-[11.5px]">Joined</div>
+            <div className="font-bold text-white mt-0.5 tabular-nums">
               {new Date(user.createdAt).toLocaleDateString('en-US', {
                 month: 'short',
                 day: 'numeric',
@@ -89,7 +89,7 @@ export function AccountProfileModal({ open, onClose }: AccountProfileModalProps)
         <button
           type="button"
           onClick={handleLogout}
-          className="mt-5 w-full py-3 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+          className="mt-5 w-full py-3 rounded-xl border border-rose-400/30 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
         >
           <LogOut className="w-4 h-4" />
           <span>Log out</span>

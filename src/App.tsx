@@ -39,8 +39,8 @@ function AppShell() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f4f6fa] flex items-center justify-center">
-        <div className="w-8 h-8 rounded-full border-2 border-slate-200 border-t-[#1a65ff] animate-spin" />
+      <div className="min-h-screen bg-[#060e26] flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-white/15 border-t-[#1d6dff] animate-spin" />
       </div>
     );
   }

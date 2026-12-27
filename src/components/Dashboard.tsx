@@ -3,6 +3,7 @@ import {
   ArrowDownUp,
   ArrowRight,
   ArrowUpRight,
+  Banknote,
   Bell,
   Check,
   CheckCircle2,
@@ -10,16 +11,39 @@ import {
   Clock,
   Copy,
   Download,
+  Handshake,
+  History,
+  LayoutGrid,
   LogOut,
   Menu,
   Plus,
   Shield,
+  TrendingUp,
   UserPlus,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AvoLogo } from './AvoLogo';
 import { LANGUAGES } from '../data/marketsData';
 import { useAuth } from './AuthContext';
+import {
+  BEP20_ADDRESS_REGEX,
+  DEPOSIT_ADDRESS,
+  WALLET_STORAGE_KEY,
+  formatCountdown,
+  formatMoney,
+  getDailyCycleStatus,
+  loadWalletState,
+  roundMoney,
+  settlePendingCopyProfits,
+  type DepositNetwork,
+  type DepositRecord,
+  type StoredWalletState,
+  type TransferDirection,
+  type TransferRecord,
+  type WithdrawalRecord,
+} from '../data/walletEngine';
+import { SmartBotView } from './SmartBotView';
 
 interface DashboardProps {
   language: string;
@@ -47,14 +71,6 @@ function FlagCircle({ code, size = 'sm' }: { code: string; size?: 'sm' | 'md' })
         <circle cx="3" cy="9" r="0.8" fill="#FFFFFF" />
         <circle cx="6.5" cy="9" r="0.8" fill="#FFFFFF" />
         <circle cx="10" cy="9" r="0.8" fill="#FFFFFF" />
-      </svg>
-    );
-  }
-  if (code === 'BN') {
-    return (
-      <svg viewBox="0 0 24 24" className={cls} aria-hidden="true">
-        <rect width="24" height="24" fill="#006A4E" />
-        <circle cx="11" cy="12" r="5.5" fill="#F42A41" />
       </svg>
     );
   }
@@ -115,128 +131,9 @@ const NEWS_ITEMS = [
 
 type ActionDialog =
   | null
-  | { type: 'deposit' | 'withdraw' | 'transfer' | 'verification' | 'twofa' | 'privacy' | 'smartbot' | 'news'; newsId?: string };
+  | { type: 'deposit' | 'withdraw' | 'transfer' | 'funds' | 'verification' | 'twofa' | 'privacy' | 'news'; newsId?: string };
 
-type TransferDirection = 'wallet-to-copy' | 'copy-to-wallet';
-type DepositNetwork = 'USDT' | 'BNB';
-
-interface TransferRecord {
-  id: string;
-  direction: TransferDirection;
-  amount: number;
-  createdAt: string;
-}
-
-interface DepositRecord {
-  id: string;
-  network: DepositNetwork;
-  address: string;
-  amount: number;
-  status: 'Pending';
-  createdAt: string;
-}
-
-interface WithdrawalRecord {
-  id: string;
-  network: DepositNetwork;
-  address: string;
-  amount: number;
-  status: 'Pending';
-  createdAt: string;
-}
-
-interface StoredWalletState {
-  walletBalance: number;
-  copyBalance: number;
-  transfers: TransferRecord[];
-  deposits: DepositRecord[];
-  withdrawals: WithdrawalRecord[];
-}
-
-const WALLET_STORAGE_KEY = 'avo_dashboard_wallet_v1';
-const INITIAL_WALLET_BALANCE = 100;
-const DEPOSIT_ADDRESS = '0x7935e750b14a1dc42e6613962c45920c5762c998';
-const BEP20_ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
-
-function loadWalletState(): StoredWalletState {
-  try {
-    const raw = window.localStorage.getItem(WALLET_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredWalletState>;
-      const w = typeof parsed.walletBalance === 'number' && Number.isFinite(parsed.walletBalance) && parsed.walletBalance >= 0
-        ? parsed.walletBalance
-        : INITIAL_WALLET_BALANCE;
-      const c = typeof parsed.copyBalance === 'number' && Number.isFinite(parsed.copyBalance) && parsed.copyBalance >= 0
-        ? parsed.copyBalance
-        : 0;
-      const t = Array.isArray(parsed.transfers)
-        ? parsed.transfers.filter(
-            (item): item is TransferRecord =>
-              Boolean(
-                item &&
-                  typeof item.id === 'string' &&
-                  (item.direction === 'wallet-to-copy' || item.direction === 'copy-to-wallet') &&
-                  typeof item.amount === 'number' &&
-                  Number.isFinite(item.amount) &&
-                  item.amount > 0 &&
-                  typeof item.createdAt === 'string'
-              )
-          )
-        : [];
-      const d = Array.isArray(parsed.deposits)
-        ? parsed.deposits.filter(
-            (item): item is DepositRecord =>
-              Boolean(
-                item &&
-                  typeof item.id === 'string' &&
-                  (item.network === 'USDT' || item.network === 'BNB') &&
-                  typeof item.address === 'string' &&
-                  typeof item.amount === 'number' &&
-                  Number.isFinite(item.amount) &&
-                  item.amount > 0 &&
-                  typeof item.createdAt === 'string'
-              )
-          )
-        : [];
-      const wd = Array.isArray(parsed.withdrawals)
-        ? parsed.withdrawals.filter(
-            (item): item is WithdrawalRecord =>
-              Boolean(
-                item &&
-                  typeof item.id === 'string' &&
-                  (item.network === 'USDT' || item.network === 'BNB') &&
-                  typeof item.address === 'string' &&
-                  typeof item.amount === 'number' &&
-                  Number.isFinite(item.amount) &&
-                  item.amount > 0 &&
-                  typeof item.createdAt === 'string'
-              )
-          )
-        : [];
-      return { walletBalance: w, copyBalance: c, transfers: t, deposits: d, withdrawals: wd };
-    }
-  } catch {
-    // Ignore storage read errors and use defaults.
-  }
-  return {
-    walletBalance: INITIAL_WALLET_BALANCE,
-    copyBalance: 0,
-    transfers: [],
-    deposits: [],
-    withdrawals: [],
-  };
-}
-
-function roundMoney(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-function formatMoney(symbol: string, value: number): string {
-  return `${symbol}${value.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
+type ActiveTab = 'home' | 'copy';
 
 function getGreetingByTime(date: Date = new Date()): string {
   const hour = date.getHours();
@@ -253,6 +150,7 @@ export function Dashboard({
   onTriggerOpenAccountError,
 }: DashboardProps) {
   const { user, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [currency, setCurrency] = useState<'EUR' | 'USD'>('USD');
   const [langOpen, setLangOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
@@ -262,12 +160,13 @@ export function Dashboard({
   const [showTwoFa, setShowTwoFa] = useState(true);
   const [showSmartBot, setShowSmartBot] = useState(true);
   const [smartBotConsent, setSmartBotConsent] = useState(false);
-  const [smartBotNotice, setSmartBotNotice] = useState('');
   const [dialog, setDialog] = useState<ActionDialog>(null);
   const [twoFaEnabled, setTwoFaEnabled] = useState(false);
 
   const [walletState, setWalletState] = useState<StoredWalletState>(() => loadWalletState());
   const [greeting, setGreeting] = useState<string>(() => getGreetingByTime());
+  const [now, setNow] = useState(() => new Date());
+
   const [transferDirection, setTransferDirection] = useState<TransferDirection>('wallet-to-copy');
   const [transferAmountInput, setTransferAmountInput] = useState('');
   const [transferError, setTransferError] = useState('');
@@ -292,11 +191,25 @@ export function Dashboard({
   const bellRef = useRef<HTMLDivElement>(null);
   const newsRef = useRef<HTMLDivElement>(null);
 
+  // Greeting refresh + 1-second clock tick + automatic daily 1% SmartBot profit settlement
   useEffect(() => {
     const updateGreeting = () => setGreeting(getGreetingByTime());
     updateGreeting();
-    const timer = window.setInterval(updateGreeting, 60_000);
-    return () => window.clearInterval(timer);
+    const clockTimer = window.setInterval(() => {
+      const current = new Date();
+      setNow(current);
+      setGreeting(getGreetingByTime(current));
+    }, 1000);
+    const settleTimer = window.setInterval(() => {
+      setWalletState((prev) => {
+        const res = settlePendingCopyProfits(prev, new Date());
+        return res.newlySettledCount > 0 ? res.state : prev;
+      });
+    }, 30_000);
+    return () => {
+      window.clearInterval(clockTimer);
+      window.clearInterval(settleTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -326,6 +239,12 @@ export function Dashboard({
   const formattedTotal = formatMoney(symbol, totalBalance);
   const formattedWallet = formatMoney(symbol, walletState.walletBalance);
   const formattedCopy = formatMoney(symbol, walletState.copyBalance);
+  const sub = walletState.copySubscription;
+  const cycle = getDailyCycleStatus(now, sub.history.length === 0);
+  const pnlPct =
+    walletState.copyBalance > sub.totalProfitEarned && sub.totalProfitEarned > 0
+      ? (sub.totalProfitEarned / (walletState.copyBalance - sub.totalProfitEarned)) * 100
+      : 0;
 
   const sourceBalance =
     transferDirection === 'wallet-to-copy' ? walletState.walletBalance : walletState.copyBalance;
@@ -342,6 +261,34 @@ export function Dashboard({
     Number.isFinite(parsedDepositAmount) &&
     parsedDepositAmount > 0;
 
+  const parsedWithdrawAmount = Number(withdrawAmountInput);
+  const trimmedWithdrawAddress = withdrawAddress.trim();
+  const isValidWithdrawForm =
+    Boolean(withdrawNetwork) &&
+    BEP20_ADDRESS_REGEX.test(trimmedWithdrawAddress) &&
+    withdrawAmountInput.trim() !== '' &&
+    Number.isFinite(parsedWithdrawAmount) &&
+    parsedWithdrawAmount > 0 &&
+    roundMoney(parsedWithdrawAmount) <= roundMoney(walletState.walletBalance);
+
+  const openCopyTab = () => {
+    setActiveTab('copy');
+    setMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openHomeAndScroll = (sectionId?: string) => {
+    setActiveTab('home');
+    setMenuOpen(false);
+    if (sectionId) {
+      window.setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const openDepositDialog = () => {
     setDepositNetwork(null);
     setDepositAmountInput('');
@@ -349,6 +296,57 @@ export function Dashboard({
     setDepositCopied(false);
     setDepositSuccess(null);
     setDialog({ type: 'deposit' });
+  };
+
+  const openWithdrawDialog = () => {
+    setWithdrawNetwork(null);
+    setWithdrawAddress('');
+    setWithdrawAmountInput('');
+    setWithdrawError('');
+    setWithdrawSuccess(null);
+    setDialog({ type: 'withdraw' });
+  };
+
+  const openTransferDialog = () => {
+    setTransferDirection(
+      walletState.walletBalance <= 0 && walletState.copyBalance > 0
+        ? 'copy-to-wallet'
+        : 'wallet-to-copy'
+    );
+    setTransferAmountInput('');
+    setTransferError('');
+    setTransferSuccess(null);
+    setDialog({ type: 'transfer' });
+  };
+
+  const handleStartSmartBotCopy = () => {
+    const currentCycle = getDailyCycleStatus(new Date(), walletState.copySubscription.history.length === 0);
+    if (!currentCycle.canOpenTrade) {
+      return;
+    }
+    if (walletState.copyBalance <= 0) {
+      openTransferDialog();
+      return;
+    }
+    setWalletState((prev) => ({
+      ...prev,
+      copySubscription: {
+        ...prev.copySubscription,
+        active: true,
+        strategyName: 'Premium Strategy',
+        startedAt: new Date().toISOString(),
+      },
+    }));
+  };
+
+  const handleStopSmartBotCopy = () => {
+    setWalletState((prev) => ({
+      ...prev,
+      copySubscription: {
+        ...prev.copySubscription,
+        active: false,
+      },
+    }));
   };
 
   const handleCopyDepositAddress = () => {
@@ -387,33 +385,13 @@ export function Dashboard({
     setDepositSuccess(record);
   };
 
-  const parsedWithdrawAmount = Number(withdrawAmountInput);
-  const trimmedWithdrawAddress = withdrawAddress.trim();
-  const isValidWithdrawForm =
-    Boolean(withdrawNetwork) &&
-    BEP20_ADDRESS_REGEX.test(trimmedWithdrawAddress) &&
-    withdrawAmountInput.trim() !== '' &&
-    Number.isFinite(parsedWithdrawAmount) &&
-    parsedWithdrawAmount > 0 &&
-    roundMoney(parsedWithdrawAmount) <= roundMoney(walletState.walletBalance);
-
-  const openWithdrawDialog = () => {
-    setWithdrawNetwork(null);
-    setWithdrawAddress('');
-    setWithdrawAmountInput('');
-    setWithdrawError('');
-    setWithdrawSuccess(null);
-    setDialog({ type: 'withdraw' });
-  };
-
   const handleSelectWithdrawPercent = (pct: number) => {
     if (walletState.walletBalance <= 0) {
       setWithdrawAmountInput('0.00');
       setWithdrawError('No available balance in your Wallet.');
       return;
     }
-    const amt = roundMoney(walletState.walletBalance * pct);
-    setWithdrawAmountInput(amt.toFixed(2));
+    setWithdrawAmountInput(roundMoney(walletState.walletBalance * pct).toFixed(2));
     setWithdrawError('');
   };
 
@@ -459,44 +437,6 @@ export function Dashboard({
     setWithdrawSuccess(record);
   };
 
-  const recentActivity = [
-    ...walletState.deposits.map((d) => ({
-      kind: 'deposit' as const,
-      id: d.id,
-      amount: d.amount,
-      createdAt: d.createdAt,
-      network: d.network,
-      address: d.address,
-    })),
-    ...walletState.withdrawals.map((w) => ({
-      kind: 'withdrawal' as const,
-      id: w.id,
-      amount: w.amount,
-      createdAt: w.createdAt,
-      network: w.network,
-      address: w.address,
-    })),
-    ...walletState.transfers.map((t) => ({
-      kind: 'transfer' as const,
-      id: t.id,
-      amount: t.amount,
-      createdAt: t.createdAt,
-      direction: t.direction,
-    })),
-  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-  const openTransferDialog = () => {
-    setTransferDirection(
-      walletState.walletBalance <= 0 && walletState.copyBalance > 0
-        ? 'copy-to-wallet'
-        : 'wallet-to-copy'
-    );
-    setTransferAmountInput('');
-    setTransferError('');
-    setTransferSuccess(null);
-    setDialog({ type: 'transfer' });
-  };
-
   const handleSwapTransferDirection = () => {
     setTransferDirection((prev) =>
       prev === 'wallet-to-copy' ? 'copy-to-wallet' : 'wallet-to-copy'
@@ -512,8 +452,7 @@ export function Dashboard({
       setTransferError('No available balance in the selected source account.');
       return;
     }
-    const amt = roundMoney(sourceBalance * pct);
-    setTransferAmountInput(amt.toFixed(2));
+    setTransferAmountInput(roundMoney(sourceBalance * pct).toFixed(2));
     setTransferError('');
   };
 
@@ -558,16 +497,45 @@ export function Dashboard({
     setTransferSuccess({ amount, direction: transferDirection });
   };
 
+  const recentActivity = [
+    ...sub.history.map((p) => ({
+      kind: 'profit' as const,
+      id: p.id,
+      amount: p.profit,
+      createdAt: p.createdAt,
+      cycleDate: p.cycleDate,
+      ratePct: p.ratePct,
+    })),
+    ...walletState.deposits.map((d) => ({
+      kind: 'deposit' as const,
+      id: d.id,
+      amount: d.amount,
+      createdAt: d.createdAt,
+      network: d.network,
+      address: d.address,
+    })),
+    ...walletState.withdrawals.map((w) => ({
+      kind: 'withdrawal' as const,
+      id: w.id,
+      amount: w.amount,
+      createdAt: w.createdAt,
+      network: w.network,
+      address: w.address,
+    })),
+    ...walletState.transfers.map((t) => ({
+      kind: 'transfer' as const,
+      id: t.id,
+      amount: t.amount,
+      createdAt: t.createdAt,
+      direction: t.direction,
+    })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
   const handleNewsScroll = () => {
     const el = newsRef.current;
     if (!el) return;
     const idx = Math.round(el.scrollLeft / Math.max(el.clientWidth * 0.78, 1));
     setNewsIdx(Math.min(Math.max(idx, 0), NEWS_ITEMS.length - 1));
-  };
-
-  const handleSmartBotCreate = () => {
-    setSmartBotNotice('Forex copy market is open Monday to Friday.');
-    setDialog({ type: 'smartbot' });
   };
 
   const activeNews =
@@ -576,15 +544,20 @@ export function Dashboard({
       : null;
 
   return (
-    <div className="min-h-screen bg-[#f4f6fa] text-[#091124] flex flex-col">
-      {/* Dashboard Top Bar matching screenshot */}
-      <header className="sticky top-0 z-40 w-full bg-white border-b border-slate-200/80">
+    <div className="min-h-screen bg-[#060e26] text-white flex flex-col">
+      {/* Deep Navy Top Bar matching screenshot */}
+      <header className="sticky top-0 z-40 w-full bg-[#07112c]/95 backdrop-blur-md border-b border-white/[0.08]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="shrink-0">
-            <AvoLogo />
-          </div>
+          <button
+            type="button"
+            onClick={() => openHomeAndScroll()}
+            className="shrink-0"
+            aria-label="Go to Dashboard home"
+          >
+            <AvoLogo inverted />
+          </button>
 
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {/* Language switcher */}
             <div className="relative" ref={langRef}>
               <button
@@ -593,15 +566,15 @@ export function Dashboard({
                   setLangOpen((p) => !p);
                   setBellOpen(false);
                 }}
-                className="h-9 px-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#091124] hover:bg-slate-50 rounded-lg transition-colors"
+                className="h-9 px-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-white hover:bg-white/10 rounded-lg transition-colors"
                 aria-expanded={langOpen}
               >
                 <FlagCircle code={language} />
                 <span>{language}</span>
-                <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${langOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3.5 h-3.5 text-[#8ea2c7] transition-transform ${langOpen ? 'rotate-180' : ''}`} />
               </button>
               {langOpen && (
-                <div className="absolute right-0 mt-1.5 w-36 rounded-xl bg-white border border-slate-200 shadow-lg py-1.5 z-50">
+                <div className="absolute right-0 mt-1.5 w-36 rounded-xl bg-[#111e42] border border-[#24396b] shadow-xl py-1.5 z-50">
                   {LANGUAGES.map((item) => (
                     <button
                       key={item.code}
@@ -610,8 +583,8 @@ export function Dashboard({
                         onChangeLanguage(item.code);
                         setLangOpen(false);
                       }}
-                      className={`w-full px-3 py-2 text-left text-[13px] font-medium flex items-center gap-2 hover:bg-slate-50 ${
-                        language === item.code ? 'text-[#1a65ff] bg-[#f4f8ff]' : 'text-slate-700'
+                      className={`w-full px-3 py-2 text-left text-[13px] font-medium flex items-center gap-2 hover:bg-white/5 ${
+                        language === item.code ? 'text-[#22c997] bg-white/[0.04]' : 'text-slate-200'
                       }`}
                     >
                       <FlagCircle code={item.code} />
@@ -631,26 +604,28 @@ export function Dashboard({
                   setLangOpen(false);
                 }}
                 aria-label="Notifications"
-                className="w-9 h-9 rounded-full hover:bg-slate-100 inline-flex items-center justify-center text-[#091124] transition-colors"
+                className="w-9 h-9 rounded-full hover:bg-white/10 inline-flex items-center justify-center text-white transition-colors"
               >
                 <Bell className="w-[18px] h-[18px]" />
               </button>
               {bellOpen && (
-                <div className="absolute right-0 mt-1.5 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-4 z-50">
-                  <div className="text-[13px] font-bold text-[#091124]">Notifications</div>
-                  <p className="mt-1.5 text-[12.5px] text-slate-500">
-                    Welcome back, {displayName}. Your account dashboard is ready.
+                <div className="absolute right-0 mt-1.5 w-64 rounded-2xl bg-[#111e42] border border-[#24396b] shadow-2xl p-4 z-50">
+                  <div className="text-[13px] font-bold text-white">Notifications</div>
+                  <p className="mt-1.5 text-[12.5px] text-[#8ea2c7]">
+                    {sub.active && cycle.phase === 'running'
+                      ? `SmartBot Premium Strategy is live. ${cycle.targetLabel} ${formatCountdown(cycle.remainingMs)}.`
+                      : `Welcome back, ${displayName}. Your account dashboard is ready.`}
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Avatar button showing AB */}
+            {/* White Avatar button showing AB matching screenshot */}
             <button
               type="button"
               onClick={onOpenProfile}
               aria-label="Account profile"
-              className="w-9 h-9 rounded-full bg-[#091124] hover:bg-[#1a2644] text-white text-[12px] font-bold inline-flex items-center justify-center tracking-wide transition-colors shrink-0"
+              className="w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-[#07112c] text-[12px] font-extrabold inline-flex items-center justify-center tracking-wide transition-colors shrink-0"
             >
               AB
             </button>
@@ -660,7 +635,7 @@ export function Dashboard({
               type="button"
               onClick={() => setMenuOpen((p) => !p)}
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-              className="w-9 h-9 rounded-lg hover:bg-slate-100 inline-flex items-center justify-center text-[#091124] transition-colors shrink-0"
+              className="w-9 h-9 rounded-lg hover:bg-white/10 inline-flex items-center justify-center text-white transition-colors shrink-0"
             >
               {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -669,36 +644,36 @@ export function Dashboard({
 
         {/* Slide-down Dashboard Navigation Menu */}
         {menuOpen && (
-          <div className="border-t border-slate-100 bg-white shadow-lg">
+          <div className="border-t border-white/[0.08] bg-[#0a1533] shadow-2xl">
             <nav className="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex flex-col gap-1 text-[14.5px] font-semibold">
-              <a
-                href="#dash-balance"
-                onClick={() => setMenuOpen(false)}
-                className="px-3 py-2.5 rounded-xl hover:bg-slate-50 text-[#091124]"
+              <button
+                type="button"
+                onClick={() => openHomeAndScroll()}
+                className="px-3 py-2.5 rounded-xl hover:bg-white/5 text-left text-white"
               >
                 Dashboard
-              </a>
-              <a
-                href="#dash-accounts"
-                onClick={() => setMenuOpen(false)}
-                className="px-3 py-2.5 rounded-xl hover:bg-slate-50 text-[#091124]"
+              </button>
+              <button
+                type="button"
+                onClick={() => openHomeAndScroll('dash-accounts')}
+                className="px-3 py-2.5 rounded-xl hover:bg-white/5 text-left text-white"
               >
                 Accounts
-              </a>
-              <a
-                href="#dash-copy"
-                onClick={() => setMenuOpen(false)}
-                className="px-3 py-2.5 rounded-xl hover:bg-slate-50 text-[#091124]"
+              </button>
+              <button
+                type="button"
+                onClick={openCopyTab}
+                className="px-3 py-2.5 rounded-xl hover:bg-white/5 text-left text-[#22c997]"
               >
-                Copy Trading
-              </a>
+                Copy Trading · SmartBot
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
                   onOpenProfile();
                 }}
-                className="px-3 py-2.5 rounded-xl hover:bg-slate-50 text-left text-[#091124]"
+                className="px-3 py-2.5 rounded-xl hover:bg-white/5 text-left text-white"
               >
                 Profile ({displayName})
               </button>
@@ -708,7 +683,7 @@ export function Dashboard({
                   setMenuOpen(false);
                   void logout();
                 }}
-                className="mt-1 px-3 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-left text-rose-700 inline-flex items-center gap-2"
+                className="mt-1 px-3 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-left text-rose-300 inline-flex items-center gap-2"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Log out</span>
@@ -719,648 +694,685 @@ export function Dashboard({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-6 pb-10 space-y-5">
-        {/* Greeting Title */}
-        <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-[-0.02em] text-[#091124]">
-          {greeting}, {displayName}
-        </h1>
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-5 pb-28 space-y-5">
+        {activeTab === 'copy' ? (
+          <SmartBotView
+            symbol={symbol}
+            copyBalance={walletState.copyBalance}
+            walletBalance={walletState.walletBalance}
+            subscription={sub}
+            onStartCopy={handleStartSmartBotCopy}
+            onStopCopy={handleStopSmartBotCopy}
+            onOpenTransfer={openTransferDialog}
+          />
+        ) : (
+          <>
+            {/* Greeting Title */}
+            <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-[-0.02em] text-white">
+              {greeting}, {displayName}
+            </h1>
 
-        {/* Total Value Card */}
-        <section
-          id="dash-balance"
-          className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6"
-        >
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="text-[13px] font-medium text-slate-500">Total value</div>
-              <div className="mt-1 text-[34px] sm:text-[38px] font-extrabold leading-none tracking-[-0.03em] tabular-nums text-[#091124]">
-                {formattedTotal}
-              </div>
-              <div className="mt-3 text-[12px] text-slate-500">
-                {walletState.walletBalance <= 0 && walletState.copyBalance > 0
-                  ? 'Copy Trading (CT-930774)'
-                  : 'Available'}
-              </div>
-              <div className="text-[14px] font-bold tabular-nums text-[#091124]">
-                {walletState.walletBalance <= 0 && walletState.copyBalance > 0
-                  ? formattedCopy
-                  : formattedWallet}
-              </div>
-            </div>
+            {/* Total Value Card */}
+            <section
+              id="dash-balance"
+              className="rounded-[20px] bg-[#111e42] border border-[#203363] shadow-[0_12px_32px_rgba(2,7,22,0.4)] p-5 sm:p-6"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="text-[13px] font-medium text-[#8ea2c7]">Total value</div>
+                  <div className="mt-1 text-[34px] sm:text-[38px] font-extrabold leading-none tracking-[-0.03em] tabular-nums text-white">
+                    {formattedTotal}
+                  </div>
+                  <div className="mt-3 text-[12px] text-[#8ea2c7]">
+                    {walletState.walletBalance <= 0 && walletState.copyBalance > 0
+                      ? 'Copy Trading (CT-930774)'
+                      : 'Available'}
+                  </div>
+                  <div className="text-[14px] font-bold tabular-nums text-white">
+                    {walletState.walletBalance <= 0 && walletState.copyBalance > 0
+                      ? formattedCopy
+                      : formattedWallet}
+                  </div>
+                </div>
 
-            {/* EUR / USD Segmented Switch */}
-            <div className="inline-flex items-center p-1 rounded-xl bg-[#f1f3f7] border border-slate-200/60 shrink-0">
-              {(['EUR', 'USD'] as const).map((curr) => {
-                const active = currency === curr;
-                return (
+                {/* EUR / USD Segmented Switch */}
+                <div className="inline-flex items-center p-1 rounded-xl bg-[#0a1533] border border-[#1b2e5b] shrink-0">
+                  {(['EUR', 'USD'] as const).map((curr) => {
+                    const active = currency === curr;
+                    return (
+                      <button
+                        key={curr}
+                        type="button"
+                        onClick={() => setCurrency(curr)}
+                        className={`px-3 py-1.5 rounded-lg text-[12.5px] font-semibold transition-all ${
+                          active
+                            ? 'bg-[#1d6dff] text-white shadow-sm'
+                            : 'text-[#8ea2c7] hover:text-white'
+                        }`}
+                      >
+                        {curr}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Primary Action Buttons */}
+              <div className="mt-5 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={openDepositDialog}
+                  className="w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] active:scale-[0.99] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-2 transition-all shadow-[0_8px_20px_rgba(29,109,255,0.3)]"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Deposit</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
-                    key={curr}
                     type="button"
-                    onClick={() => setCurrency(curr)}
-                    className={`px-3 py-1.5 rounded-lg text-[12.5px] font-semibold transition-all ${
-                      active
-                        ? 'bg-white text-[#091124] shadow-sm'
-                        : 'text-slate-500 hover:text-[#091124]'
-                    }`}
+                    onClick={openWithdrawDialog}
+                    className="py-2.5 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-white text-[13.5px] font-semibold transition-colors"
                   >
-                    {curr}
+                    Withdraw
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                  <button
+                    type="button"
+                    onClick={openTransferDialog}
+                    className="py-2.5 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-white text-[13.5px] font-semibold transition-colors"
+                  >
+                    Transfer
+                  </button>
+                </div>
 
-          {/* Primary Action Buttons */}
-          <div className="mt-5 space-y-2.5">
-            <button
-              type="button"
-              onClick={openDepositDialog}
-              className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] active:scale-[0.99] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-2 transition-all shadow-[0_6px_16px_rgba(26,101,255,0.22)]"
-            >
-              <Download className="w-4 h-4" />
-              <span>Deposit</span>
-            </button>
+                <a
+                  href="#dash-accounts"
+                  className="w-full py-2.5 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-white text-[13.5px] font-semibold inline-flex items-center justify-center transition-colors"
+                >
+                  Accounts
+                </a>
+              </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={openWithdrawDialog}
-                className="py-2.5 rounded-xl bg-[#f2f4f8] hover:bg-[#e7ebf2] text-[#091124] text-[13.5px] font-semibold transition-colors"
+              <div className="mt-3 text-[12px] text-[#7085ad]">Updated now</div>
+            </section>
+
+            {/* News Section */}
+            <section>
+              <h2 className="text-[16.5px] font-bold text-white mb-3">News</h2>
+
+              <div
+                ref={newsRef}
+                onScroll={handleNewsScroll}
+                className="flex md:grid md:grid-cols-2 gap-3.5 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-1"
               >
-                Withdraw
-              </button>
-              <button
-                type="button"
-                onClick={openTransferDialog}
-                className="py-2.5 rounded-xl bg-[#f2f4f8] hover:bg-[#e7ebf2] text-[#091124] text-[13.5px] font-semibold transition-colors"
-              >
-                Transfer
-              </button>
-            </div>
-
-            <a
-              href="#dash-accounts"
-              className="w-full py-2.5 rounded-xl bg-[#f2f4f8] hover:bg-[#e7ebf2] text-[#091124] text-[13.5px] font-semibold inline-flex items-center justify-center transition-colors"
-            >
-              Accounts
-            </a>
-          </div>
-
-          <div className="mt-3 text-[12px] text-slate-400">Updated now</div>
-        </section>
-
-        {/* News Section */}
-        <section>
-          <h2 className="text-[16.5px] font-bold text-[#091124] mb-3">News</h2>
-
-          <div
-            ref={newsRef}
-            onScroll={handleNewsScroll}
-            className="flex md:grid md:grid-cols-2 gap-3.5 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-1"
-          >
-            {NEWS_ITEMS.map((item) => (
-              <article
-                key={item.id}
-                className="snap-start shrink-0 w-[86%] sm:w-[78%] md:w-auto rounded-[18px] bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(9,17,36,0.03)] overflow-hidden flex flex-col"
-              >
-                {/* Branded visual promo banner matching screenshot */}
-                {item.variant === 'payments' ? (
-                  <div className="relative h-[138px] bg-gradient-to-br from-[#06246f] via-[#0f58dc] to-[#0a2f82] text-white p-4 overflow-hidden flex flex-col justify-between">
-                    <div
-                      aria-hidden="true"
-                      className="absolute -right-8 -top-8 w-40 h-40 rounded-full bg-[#4ca8ff]/35 blur-2xl"
-                    />
-                    <div className="relative z-10 flex items-center justify-between">
-                      <span className="text-[9.5px] font-extrabold tracking-[0.14em] uppercase px-2 py-0.5 rounded bg-white/15 border border-white/20">
-                        {item.tag}
-                      </span>
-                      <span className="text-[10px] font-bold tracking-[0.18em] text-blue-100">
-                        AVO MARKETS
-                      </span>
-                    </div>
-                    <div className="relative z-10">
-                      <div className="text-[20px] font-extrabold leading-[1.05] tracking-tight">
-                        GLOBAL
-                        <br />
-                        <span className="text-[#8ad0ff]">PAYMENTS</span>
+                {NEWS_ITEMS.map((item) => (
+                  <article
+                    key={item.id}
+                    className="snap-start shrink-0 w-[86%] sm:w-[78%] md:w-auto rounded-[18px] bg-[#111e42] border border-[#203363] overflow-hidden flex flex-col"
+                  >
+                    {item.variant === 'payments' ? (
+                      <div className="relative h-[132px] bg-gradient-to-br from-[#06246f] via-[#0f58dc] to-[#0a2f82] text-white p-4 overflow-hidden flex flex-col justify-between">
+                        <div
+                          aria-hidden="true"
+                          className="absolute -right-8 -top-8 w-40 h-40 rounded-full bg-[#4ca8ff]/35 blur-2xl"
+                        />
+                        <div className="relative z-10 flex items-center justify-between">
+                          <span className="text-[9.5px] font-extrabold tracking-[0.14em] uppercase px-2 py-0.5 rounded bg-white/15 border border-white/20">
+                            {item.tag}
+                          </span>
+                          <span className="text-[10px] font-bold tracking-[0.18em] text-blue-100">
+                            AVO MARKETS
+                          </span>
+                        </div>
+                        <div className="relative z-10">
+                          <div className="text-[20px] font-extrabold leading-[1.05] tracking-tight">
+                            GLOBAL
+                            <br />
+                            <span className="text-[#8ad0ff]">PAYMENTS</span>
+                          </div>
+                          <div className="mt-2 inline-flex items-center gap-1.5 text-[9.5px] font-bold tracking-[0.06em] bg-[#061844]/70 border border-white/15 px-2.5 py-1 rounded-full">
+                            {item.badgeText}
+                          </div>
+                        </div>
                       </div>
-                      <div className="mt-2 inline-flex items-center gap-1.5 text-[9.5px] font-bold tracking-[0.06em] bg-[#061844]/70 border border-white/15 px-2.5 py-1 rounded-full">
-                        {item.badgeText}
+                    ) : (
+                      <div className="relative h-[132px] bg-gradient-to-br from-[#051d52] via-[#0d63e5] to-[#0997e6] text-white p-4 overflow-hidden flex flex-col justify-between">
+                        <div
+                          aria-hidden="true"
+                          className="absolute right-[-20px] bottom-[-20px] w-36 h-36 rounded-full bg-cyan-300/30 blur-2xl"
+                        />
+                        <div className="relative z-10 flex items-center justify-between">
+                          <span className="text-[9.5px] font-extrabold tracking-[0.14em] uppercase px-2 py-0.5 rounded bg-white/15 border border-white/20">
+                            {item.tag}
+                          </span>
+                          <span className="text-[10px] font-bold tracking-[0.18em] text-blue-100">
+                            AVO MARKETS
+                          </span>
+                        </div>
+                        <div className="relative z-10">
+                          <div className="text-[19px] font-extrabold leading-[1.08] tracking-tight">
+                            MAJOR TRADING
+                            <br />
+                            <span className="text-cyan-200">UPGRADE LIVE</span>
+                          </div>
+                          <div className="mt-2 inline-flex items-center gap-1.5 text-[9.5px] font-bold tracking-[0.06em] bg-[#051944]/70 border border-white/15 px-2.5 py-1 rounded-full">
+                            {item.badgeText}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="relative h-[138px] bg-gradient-to-br from-[#051d52] via-[#0d63e5] to-[#0997e6] text-white p-4 overflow-hidden flex flex-col justify-between">
-                    <div
-                      aria-hidden="true"
-                      className="absolute right-[-20px] bottom-[-20px] w-36 h-36 rounded-full bg-cyan-300/30 blur-2xl"
-                    />
-                    <div className="relative z-10 flex items-center justify-between">
-                      <span className="text-[9.5px] font-extrabold tracking-[0.14em] uppercase px-2 py-0.5 rounded bg-white/15 border border-white/20">
-                        {item.tag}
-                      </span>
-                      <span className="text-[10px] font-bold tracking-[0.18em] text-blue-100">
-                        AVO MARKETS
-                      </span>
-                    </div>
-                    <div className="relative z-10">
-                      <div className="text-[19px] font-extrabold leading-[1.08] tracking-tight">
-                        MAJOR TRADING
-                        <br />
-                        <span className="text-cyan-200">UPGRADE LIVE</span>
-                      </div>
-                      <div className="mt-2 inline-flex items-center gap-1.5 text-[9.5px] font-bold tracking-[0.06em] bg-[#051944]/70 border border-white/15 px-2.5 py-1 rounded-full">
-                        {item.badgeText}
-                      </div>
-                    </div>
-                  </div>
-                )}
+                    )}
 
-                <div className="p-4 flex-1 flex flex-col justify-between">
+                    <div className="p-4 flex-1 flex flex-col justify-between">
+                      <div>
+                        <h3 className="text-[14.5px] font-bold text-white leading-snug line-clamp-1">
+                          {item.title}
+                        </h3>
+                        <p className="mt-1.5 text-[12.5px] leading-[1.5] text-[#8ea2c7] line-clamp-3">
+                          {item.excerpt}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDialog({ type: 'news', newsId: item.id })}
+                        className="mt-3 text-left text-[12.5px] font-semibold text-white underline underline-offset-2 hover:text-[#22c997] transition-colors w-fit"
+                      >
+                        Read more
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              {/* Mobile news indicator dots */}
+              <div className="mt-2.5 flex md:hidden items-center justify-center gap-1.5">
+                {NEWS_ITEMS.map((item, idx) => (
+                  <span
+                    key={item.id}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === newsIdx ? 'w-5 bg-[#1d6dff]' : 'w-1.5 bg-[#2a3f6e]'
+                    }`}
+                  />
+                ))}
+              </div>
+            </section>
+
+            {/* Verification status card */}
+            {showVerification && (
+              <section className="rounded-[20px] bg-[#111e42] border border-[#203363] p-5 sm:p-6">
+                <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-[14.5px] font-bold text-[#091124] leading-snug line-clamp-1">
-                      {item.title}
-                    </h3>
-                    <p className="mt-1.5 text-[12.5px] leading-[1.5] text-slate-500 line-clamp-3">
-                      {item.excerpt}
+                    <h2 className="text-[15.5px] font-bold text-white">
+                      Verification status
+                    </h2>
+                    <p className="text-[12.5px] text-[#22c997] font-semibold mt-0.5">
+                      Your level: Verified
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setDialog({ type: 'news', newsId: item.id })}
-                    className="mt-3 text-left text-[12.5px] font-semibold text-[#091124] underline underline-offset-2 hover:text-[#1a65ff] transition-colors w-fit"
+                    onClick={() => setShowVerification(false)}
+                    aria-label="Dismiss verification card"
+                    className="p-1 text-[#8ea2c7] hover:text-white transition-colors"
                   >
-                    Read more
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
-              </article>
-            ))}
-          </div>
 
-          {/* Mobile news indicator dots */}
-          <div className="mt-2.5 flex md:hidden items-center justify-center gap-1.5">
-            {NEWS_ITEMS.map((item, idx) => (
-              <span
-                key={item.id}
-                className={`h-1.5 rounded-full transition-all ${
-                  idx === newsIdx ? 'w-5 bg-[#1a65ff]' : 'w-1.5 bg-slate-300'
-                }`}
-              />
-            ))}
-          </div>
-        </section>
-
-        {/* Complete your verification card */}
-        {showVerification && (
-          <section className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-[15.5px] font-bold text-[#091124]">
-                  Verification status
-                </h2>
-                <p className="text-[12.5px] text-emerald-600 font-semibold mt-0.5">
-                  Your level: Verified
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowVerification(false)}
-                aria-label="Dismiss verification card"
-                className="p-1 text-slate-400 hover:text-slate-700 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3 flex items-start gap-2.5 text-[13.5px] leading-[1.5] text-emerald-800">
-              <CheckCircle2 className="w-4.5 h-4.5 shrink-0 mt-0.5 text-emerald-600" />
-              <span className="font-semibold">
-                Your account has been successfully verified.
-              </span>
-            </div>
-
-            <div className="mt-4 text-[13px] font-semibold text-[#091124]">
-              Account level: Verified
-            </div>
-
-            <div className="mt-2.5 flex flex-wrap gap-2 text-[12px] font-medium">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/80 text-[#091124]">
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                Copy Trading
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/80 text-[#091124]">
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                Crypto Deposits
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/80 text-[#091124]">
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                Crypto Withdrawals
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/80 text-slate-600">
-                <X className="w-3.5 h-3.5 text-rose-500" />
-                Trading Accounts (Live, coming soon)
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/80 text-slate-600">
-                <X className="w-3.5 h-3.5 text-rose-500" />
-                Fiat Deposits (coming soon)
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200/80 text-slate-600">
-                <X className="w-3.5 h-3.5 text-rose-500" />
-                Fiat Withdrawals (coming soon)
-              </span>
-            </div>
-
-            <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-3 text-[13px]">
-              <span className="inline-flex items-center gap-2 font-medium text-[#091124] min-w-0 truncate">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span className="truncate">Identity verification (ID document + selfie)</span>
-              </span>
-              <span className="text-[12px] font-semibold text-emerald-600 shrink-0">
-                Approved
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setDialog({ type: 'verification' })}
-              className="mt-4 w-full py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[13.5px] font-semibold text-emerald-700 inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              <span>Verified</span>
-            </button>
-          </section>
-        )}
-
-        {/* Two-step verification Card */}
-        {showTwoFa && (
-          <section className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6">
-            <div className="flex items-start gap-3.5">
-              <span className="w-9 h-9 rounded-full bg-[#eef4ff] text-[#1a65ff] inline-flex items-center justify-center shrink-0">
-                <Shield className="w-4.5 h-4.5" />
-              </span>
-              <div>
-                <h2 className="text-[15.5px] font-bold text-[#091124] leading-snug">
-                  Protect your account with two-step verification
-                </h2>
-                <p className="mt-1.5 text-[13px] leading-[1.55] text-slate-500">
-                  Without a second step, your password alone protects your account and
-                  withdrawals. It takes about two minutes to set up.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setDialog({ type: 'twofa' })}
-              className="mt-4 w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[14px] font-semibold transition-colors"
-            >
-              {twoFaEnabled ? 'Manage 2FA' : 'Activate now'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTwoFa(false)}
-              className="mt-2 w-full py-2 text-[13.5px] font-semibold text-[#091124] hover:text-[#1a65ff] transition-colors"
-            >
-              Later
-            </button>
-          </section>
-        )}
-
-        {/* Create your SmartBot account Card */}
-        {showSmartBot && (
-          <section className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3.5">
-                <span className="w-9 h-9 rounded-full bg-[#eef4ff] text-[#1a65ff] inline-flex items-center justify-center shrink-0">
-                  <UserPlus className="w-4.5 h-4.5" />
-                </span>
-                <div>
-                  <h2 className="text-[15.5px] font-bold text-[#091124] leading-snug">
-                    Create your SmartBot account
-                  </h2>
-                  <p className="mt-1 text-[13px] leading-[1.5] text-slate-500">
-                    You do not have a SmartBot account yet. We prepare it with your AVO
-                    details, you only choose a password.
-                  </p>
+                <div className="mt-4 rounded-xl bg-[#0b2a29] border border-[#22c997]/35 px-3.5 py-3 flex items-start gap-2.5 text-[13.5px] leading-[1.5] text-[#7ae7c4]">
+                  <CheckCircle2 className="w-4.5 h-4.5 shrink-0 mt-0.5 text-[#22c997]" />
+                  <span className="font-semibold">
+                    Your account has been successfully verified.
+                  </span>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSmartBot(false)}
-                aria-label="Dismiss SmartBot card"
-                className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <ul className="mt-4 space-y-2.5 text-[13px] text-[#091124] pl-12">
-              <li className="flex items-start gap-2">
-                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>See your AVO account, Copy Trading figures and commissions in SmartBot.</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>Get your own SmartBot referral link and earn referral commissions.</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>No second registration: your details are already filled in.</span>
-              </li>
-            </ul>
-
-            <label className="mt-5 flex items-start gap-3 text-[12.5px] leading-[1.55] text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={smartBotConsent}
-                onChange={(e) => {
-                  setSmartBotConsent(e.target.checked);
-                  setSmartBotNotice('');
-                }}
-                className="mt-1 w-4 h-4 rounded border-slate-300 text-[#1a65ff] focus:ring-[#1a65ff]"
-              />
-              <span>
-                I want to activate my SmartBot account. For this, AVO Markets Ltd. shares my
-                name, e-mail address, phone number and language with SmartBot (ALH
-                TRADEAUTOMATIONFX LTD). SmartBot uses them to activate the account already
-                prepared for me in my existing team structure and gives me a link to set my
-                password. Details are in the{' '}
-                <button
-                  type="button"
-                  onClick={() => setDialog({ type: 'privacy' })}
-                  className="text-[#1a65ff] underline"
-                >
-                  AVO Markets Privacy Policy (section &ldquo;Smartbot&rdquo;)
-                </button>{' '}
-                and in{' '}
-                <button
-                  type="button"
-                  onClick={() => setDialog({ type: 'privacy' })}
-                  className="text-[#1a65ff] underline"
-                >
-                  SmartBot&apos;s privacy policy
-                </button>
-                .
-              </span>
-            </label>
-
-            {smartBotNotice && (
-              <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-[12.5px] font-medium text-[#091124]">
-                {smartBotNotice}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleSmartBotCreate}
-              className="mt-4 w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[14px] font-semibold transition-colors"
-            >
-              Create SmartBot account
-            </button>
-            <p className="mt-2.5 text-[12px] text-slate-400">
-              SmartBot opens in a new tab. The link works once and for 15 minutes.
-            </p>
-          </section>
-        )}
-
-        {/* Accounts Card */}
-        <section
-          id="dash-accounts"
-          className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[16px] font-bold text-[#091124]">Accounts</h2>
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              className="text-[13px] font-semibold text-[#1a65ff] hover:underline inline-flex items-center gap-1"
-            >
-              <span>View all</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-4 divide-y divide-slate-100">
-            {(walletState.walletBalance > 0 || walletState.copyBalance <= 0) && (
-              <div className="py-3 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <FlagCircle code="US" size="md" />
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-semibold text-[#091124]">
-                      Account balance
-                    </div>
-                    <div className="text-[12px] text-slate-500">Wallet</div>
-                  </div>
+                <div className="mt-4 text-[13px] font-semibold text-white">
+                  Account level: Verified
                 </div>
-                <span className="text-[14.5px] font-bold tabular-nums text-[#091124]">
-                  {formattedWallet}
-                </span>
-              </div>
-            )}
 
-            <div className="py-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <FlagCircle code="US" size="md" />
-                <div className="min-w-0">
-                  <div className="text-[14px] font-semibold text-[#091124]">
+                <div className="mt-2.5 flex flex-wrap gap-2 text-[12px] font-medium">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0a1533] border border-[#1b2e5b] text-slate-200">
+                    <Check className="w-3.5 h-3.5 text-[#22c997]" />
                     Copy Trading
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0a1533] border border-[#1b2e5b] text-slate-200">
+                    <Check className="w-3.5 h-3.5 text-[#22c997]" />
+                    Crypto Deposits
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0a1533] border border-[#1b2e5b] text-slate-200">
+                    <Check className="w-3.5 h-3.5 text-[#22c997]" />
+                    Crypto Withdrawals
+                  </span>
+                </div>
+
+                <div className="mt-4 pt-3.5 border-t border-[#1e315c] flex items-center justify-between gap-3 text-[13px]">
+                  <span className="inline-flex items-center gap-2 font-medium text-white min-w-0 truncate">
+                    <CheckCircle2 className="w-4 h-4 text-[#22c997] shrink-0" />
+                    <span className="truncate">Identity verification (ID document + selfie)</span>
+                  </span>
+                  <span className="text-[12px] font-semibold text-[#22c997] shrink-0">
+                    Approved
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDialog({ type: 'verification' })}
+                  className="mt-4 w-full py-2.5 rounded-xl border border-[#22c997]/35 bg-[#0b2a29] hover:bg-[#103837] text-[13.5px] font-semibold text-[#22c997] inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-[#22c997]" />
+                  <span>Verified</span>
+                </button>
+              </section>
+            )}
+
+            {/* Two-step verification Card */}
+            {showTwoFa && (
+              <section className="rounded-[20px] bg-[#111e42] border border-[#203363] p-5 sm:p-6">
+                <div className="flex items-start gap-3.5">
+                  <span className="w-9 h-9 rounded-full bg-[#0d2252] text-[#1d6dff] inline-flex items-center justify-center shrink-0">
+                    <Shield className="w-4.5 h-4.5" />
+                  </span>
+                  <div>
+                    <h2 className="text-[15.5px] font-bold text-white leading-snug">
+                      Protect your account with two-step verification
+                    </h2>
+                    <p className="mt-1.5 text-[13px] leading-[1.55] text-[#8ea2c7]">
+                      Without a second step, your password alone protects your account and
+                      withdrawals. It takes about two minutes to set up.
+                    </p>
                   </div>
-                  <div className="text-[12px] text-slate-500 font-mono">CT-930774</div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDialog({ type: 'twofa' })}
+                  className="mt-4 w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[14px] font-semibold transition-colors"
+                >
+                  {twoFaEnabled ? 'Manage 2FA' : 'Activate now'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTwoFa(false)}
+                  className="mt-2 w-full py-2 text-[13.5px] font-semibold text-[#8ea2c7] hover:text-white transition-colors"
+                >
+                  Later
+                </button>
+              </section>
+            )}
+
+            {/* Create your SmartBot account Card */}
+            {showSmartBot && (
+              <section className="rounded-[20px] bg-[#111e42] border border-[#203363] p-5 sm:p-6">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3.5">
+                    <span className="w-9 h-9 rounded-full bg-[#0d2e2d] text-[#22c997] inline-flex items-center justify-center shrink-0">
+                      <UserPlus className="w-4.5 h-4.5" />
+                    </span>
+                    <div>
+                      <h2 className="text-[15.5px] font-bold text-white leading-snug">
+                        Create your SmartBot account
+                      </h2>
+                      <p className="mt-1 text-[13px] leading-[1.5] text-[#8ea2c7]">
+                        Trade Mon–Fri from 4:00 PM to 10:00 PM with automatic daily compounding.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSmartBot(false)}
+                    aria-label="Dismiss SmartBot card"
+                    className="p-1 text-[#8ea2c7] hover:text-white shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <ul className="mt-4 space-y-2.5 text-[13px] text-slate-200 pl-12">
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-[#22c997] shrink-0 mt-0.5" />
+                    <span>Opens at 4:00 PM (Mon–Fri) · Closed Saturday &amp; Sunday.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-[#22c997] shrink-0 mt-0.5" />
+                    <span>Profit credited automatically after 6 hours (10:00 PM).</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-[#22c997] shrink-0 mt-0.5" />
+                    <span>Auto-compounds your full balance every trading day.</span>
+                  </li>
+                </ul>
+
+                <label className="mt-5 flex items-start gap-3 text-[12.5px] leading-[1.55] text-[#8ea2c7] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={smartBotConsent}
+                    onChange={(e) => setSmartBotConsent(e.target.checked)}
+                    className="mt-1 w-4 h-4 rounded border-[#2c4070] bg-[#0a1533] text-[#1d6dff] focus:ring-[#1d6dff]"
+                  />
+                  <span>
+                    I want to activate my SmartBot Copy Trading access. Details are in the{' '}
+                    <button
+                      type="button"
+                      onClick={() => setDialog({ type: 'privacy' })}
+                      className="text-[#4da3ff] underline"
+                    >
+                      AVO Markets Privacy Policy
+                    </button>
+                    .
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={openCopyTab}
+                  className="mt-4 w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[14px] font-semibold transition-colors shadow-[0_8px_20px_rgba(29,109,255,0.28)]"
+                >
+                  {sub.active ? 'Open SmartBot strategies' : 'Create SmartBot account'}
+                </button>
+              </section>
+            )}
+
+            {/* Accounts Card */}
+            <section
+              id="dash-accounts"
+              className="rounded-[20px] bg-[#111e42] border border-[#203363] p-5 sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[16px] font-bold text-white">Accounts</h2>
+                <button
+                  type="button"
+                  onClick={onOpenProfile}
+                  className="text-[13px] font-semibold text-[#4da3ff] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>View all</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="mt-4 divide-y divide-[#1e315c]">
+                {(walletState.walletBalance > 0 || walletState.copyBalance <= 0) && (
+                  <div className="py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <FlagCircle code="US" size="md" />
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold text-white">
+                          Account balance
+                        </div>
+                        <div className="text-[12px] text-[#8ea2c7]">Wallet</div>
+                      </div>
+                    </div>
+                    <span className="text-[14.5px] font-bold tabular-nums text-white">
+                      {formattedWallet}
+                    </span>
+                  </div>
+                )}
+
+                <div className="py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <FlagCircle code="US" size="md" />
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-white">
+                        Copy Trading
+                      </div>
+                      <div className="text-[12px] text-[#8ea2c7] font-mono">CT-930774</div>
+                    </div>
+                  </div>
+                  <span className="text-[14.5px] font-bold tabular-nums text-white">
+                    {formattedCopy}
+                  </span>
                 </div>
               </div>
-              <span className="text-[14.5px] font-bold tabular-nums text-[#091124]">
-                {formattedCopy}
-              </span>
-            </div>
-          </div>
 
-          <div className="pt-3 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onTriggerOpenAccountError}
-              className="text-[13.5px] font-semibold text-[#1a65ff] hover:underline inline-flex items-center gap-1.5"
+              <div className="pt-3 border-t border-[#1e315c]">
+                <button
+                  type="button"
+                  onClick={onTriggerOpenAccountError}
+                  className="text-[13.5px] font-semibold text-[#4da3ff] hover:underline inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Open account</span>
+                </button>
+              </div>
+            </section>
+
+            {/* My copy trading Card */}
+            <section
+              id="dash-copy"
+              className="rounded-[20px] bg-[#111e42] border border-[#203363] p-5 sm:p-6"
             >
-              <Plus className="w-4 h-4" />
-              <span>Open account</span>
-            </button>
-          </div>
-        </section>
-
-        {/* My copy trading Card */}
-        <section
-          id="dash-copy"
-          className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[16px] font-bold text-[#091124]">My copy trading</h2>
-            <button
-              type="button"
-              onClick={openTransferDialog}
-              className="text-[13px] font-semibold text-[#1a65ff] hover:underline inline-flex items-center gap-1"
-            >
-              <span>Investor dashboard</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-4 rounded-2xl bg-[#f4f6fa] p-4 grid grid-cols-3 gap-3">
-            <div>
-              <div className="text-[11.5px] font-medium text-slate-500">Equity</div>
-              <div className="mt-1 text-[15px] font-bold tabular-nums text-[#091124]">
-                {formattedCopy}
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[16px] font-bold text-white">My copy trading</h2>
+                <button
+                  type="button"
+                  onClick={openCopyTab}
+                  className="text-[13px] font-semibold text-[#4da3ff] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Investor dashboard</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            </div>
-            <div>
-              <div className="text-[11.5px] font-medium text-slate-500">PnL</div>
-              <div className="mt-1 text-[15px] font-bold tabular-nums text-[#091124] leading-tight">
-                {formatMoney(symbol, 0)}
-                <div className="text-[12px] font-semibold text-slate-500">(0.00%)</div>
-              </div>
-            </div>
-            <div>
-              <div className="text-[11.5px] font-medium text-slate-500">Free balance</div>
-              <div className="mt-1 text-[15px] font-bold tabular-nums text-[#091124]">
-                {formattedCopy}
-              </div>
-            </div>
-          </div>
 
-          <p className="mt-3.5 text-[13px] text-slate-500">
-            {walletState.copyBalance > 0
-              ? 'Funds are available in CT-930774 and ready for Copy Trading.'
-              : 'You are not copying a strategy yet'}
-          </p>
-        </section>
-
-        {/* Recent transactions Card */}
-        <section className="rounded-[20px] bg-white border border-slate-200/80 shadow-[0_2px_12px_rgba(9,17,36,0.03)] p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[16px] font-bold text-[#091124]">Recent transactions</h2>
-            {recentActivity.length > 0 && (
-              <button
-                type="button"
-                onClick={openDepositDialog}
-                className="text-[12.5px] font-semibold text-[#1a65ff] hover:underline"
-              >
-                New deposit
-              </button>
-            )}
-          </div>
-          {recentActivity.length === 0 ? (
-            <p className="mt-2.5 text-[13px] text-slate-500">
-              No transactions yet.{' '}
-              <button
-                type="button"
-                onClick={openDepositDialog}
-                className="font-semibold text-[#1a65ff] hover:underline"
-              >
-                Make your first deposit
-              </button>
-            </p>
-          ) : (
-            <div className="mt-3 divide-y divide-slate-100">
-              {recentActivity.slice(0, 6).map((item) => {
-                const txDate = new Date(item.createdAt).toLocaleString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-                if (item.kind === 'deposit') {
-                  const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
-                  return (
-                    <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-8 h-8 rounded-full bg-[#eef4ff] text-[#1a65ff] inline-flex items-center justify-center shrink-0">
-                          <Download className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[13.5px] font-semibold text-[#091124] truncate">
-                            Deposit · {item.network}
-                          </div>
-                          <div className="text-[11.5px] text-slate-500 flex items-center gap-1.5">
-                            <span className="font-mono">{shortAddr}</span>
-                            <span>·</span>
-                            <span>{txDate}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="text-[13.5px] font-bold tabular-nums text-[#091124]">
-                          {formatMoney(symbol, item.amount)}
-                        </div>
-                        <div className="text-[11px] font-semibold text-amber-600">
-                          Pending
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
-                if (item.kind === 'withdrawal') {
-                  const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
-                  return (
-                    <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-8 h-8 rounded-full bg-rose-50 text-rose-600 inline-flex items-center justify-center shrink-0">
-                          <ArrowUpRight className="w-4 h-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[13.5px] font-semibold text-[#091124] truncate">
-                            Withdraw · {item.network}
-                          </div>
-                          <div className="text-[11.5px] text-slate-500 flex items-center gap-1.5">
-                            <span className="font-mono">{shortAddr}</span>
-                            <span>·</span>
-                            <span>{txDate}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="text-[13.5px] font-bold tabular-nums text-[#091124]">
-                          -{formatMoney(symbol, item.amount)}
-                        </div>
-                        <div className="text-[11px] font-semibold text-amber-600">
-                          Pending
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
-                const toCopy = item.direction === 'wallet-to-copy';
-                return (
-                  <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 inline-flex items-center justify-center shrink-0">
-                        <ArrowDownUp className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[13.5px] font-semibold text-[#091124] truncate">
-                          {toCopy ? 'Wallet → Copy Trading' : 'Copy Trading → Wallet'}
-                        </div>
-                        <div className="text-[11.5px] text-slate-500 flex items-center gap-1.5">
-                          <span className="font-mono">CT-930774</span>
-                          <span>·</span>
-                          <span>{txDate}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-[13.5px] font-bold tabular-nums text-[#091124]">
-                        {formatMoney(symbol, item.amount)}
-                      </div>
-                      <div className="text-[11px] font-semibold text-emerald-600">
-                        Completed
-                      </div>
+              <div className="mt-4 rounded-2xl bg-[#0a1533] border border-[#1b2e5b] p-4 grid grid-cols-3 gap-3">
+                <div>
+                  <div className="text-[11.5px] font-medium text-[#8ea2c7]">Equity</div>
+                  <div className="mt-1 text-[15px] font-bold tabular-nums text-white">
+                    {formattedCopy}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11.5px] font-medium text-[#8ea2c7]">PnL</div>
+                  <div className="mt-1 text-[15px] font-bold tabular-nums text-[#22c997] leading-tight">
+                    +{formatMoney(symbol, sub.totalProfitEarned)}
+                    <div className="text-[12px] font-semibold text-[#8ea2c7]">
+                      (+{pnlPct.toFixed(2)}%)
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                </div>
+                <div>
+                  <div className="text-[11.5px] font-medium text-[#8ea2c7]">Free balance</div>
+                  <div className="mt-1 text-[15px] font-bold tabular-nums text-white">
+                    {formattedCopy}
+                  </div>
+                </div>
+              </div>
 
-        {/* Legal & Risk Disclaimer matching screenshot footer */}
-        <footer className="pt-4 pb-6 text-[11.5px] leading-[1.6] text-slate-500 space-y-3">
+              {sub.active ? (
+                <div className="mt-3.5 flex items-center justify-between gap-2 text-[12.5px]">
+                  <span
+                    className={`inline-flex items-center gap-1.5 font-semibold ${
+                      cycle.phase === 'running' ? 'text-[#22c997]' : 'text-[#8ea2c7]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        cycle.phase === 'running'
+                          ? 'bg-[#22c997] animate-pulse'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    Premium Strategy ·{' '}
+                    {cycle.phase === 'running'
+                      ? 'Live position'
+                      : cycle.phase === 'weekend'
+                      ? 'Weekend pause'
+                      : `Opens ${cycle.nextSessionLabel}`}
+                  </span>
+                  <span className="font-mono font-bold text-white tabular-nums">
+                    {formatCountdown(cycle.remainingMs)}
+                  </span>
+                </div>
+              ) : (
+                <p className="mt-3.5 text-[13px] text-[#8ea2c7]">
+                  {walletState.copyBalance > 0
+                    ? 'Funds are ready in CT-930774. Open SmartBot to start copying.'
+                    : 'You are not copying a strategy yet'}
+                </p>
+              )}
+            </section>
+
+            {/* Recent transactions Card */}
+            <section
+              id="dash-history"
+              className="rounded-[20px] bg-[#111e42] border border-[#203363] p-5 sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[16px] font-bold text-white">Recent transactions</h2>
+                {recentActivity.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={openDepositDialog}
+                    className="text-[12.5px] font-semibold text-[#4da3ff] hover:underline"
+                  >
+                    New deposit
+                  </button>
+                )}
+              </div>
+              {recentActivity.length === 0 ? (
+                <p className="mt-2.5 text-[13px] text-[#8ea2c7]">
+                  No transactions yet.{' '}
+                  <button
+                    type="button"
+                    onClick={openDepositDialog}
+                    className="font-semibold text-[#4da3ff] hover:underline"
+                  >
+                    Make your first deposit
+                  </button>
+                </p>
+              ) : (
+                <div className="mt-3 divide-y divide-[#1e315c]">
+                  {recentActivity.slice(0, 8).map((item) => {
+                    const txDate = new Date(item.createdAt).toLocaleString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    if (item.kind === 'profit') {
+                      return (
+                        <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-8 h-8 rounded-full bg-[#0b2a29] text-[#22c997] inline-flex items-center justify-center shrink-0">
+                              <TrendingUp className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[13.5px] font-semibold text-white truncate">
+                                SmartBot Profit · +{item.ratePct.toFixed(2)}%
+                              </div>
+                              <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
+                                <span className="font-mono">CT-930774</span>
+                                <span>·</span>
+                                <span>{item.cycleDate}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-[13.5px] font-bold tabular-nums text-[#22c997]">
+                              +{formatMoney(symbol, item.amount)}
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#22c997]">
+                              Compounded
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (item.kind === 'deposit') {
+                      const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
+                      return (
+                        <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-8 h-8 rounded-full bg-[#0d2252] text-[#4da3ff] inline-flex items-center justify-center shrink-0">
+                              <Download className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[13.5px] font-semibold text-white truncate">
+                                Deposit · {item.network}
+                              </div>
+                              <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
+                                <span className="font-mono">{shortAddr}</span>
+                                <span>·</span>
+                                <span>{txDate}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-[13.5px] font-bold tabular-nums text-white">
+                              {formatMoney(symbol, item.amount)}
+                            </div>
+                            <div className="text-[11px] font-semibold text-amber-400">
+                              Pending
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (item.kind === 'withdrawal') {
+                      const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
+                      return (
+                        <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-8 h-8 rounded-full bg-rose-500/15 text-rose-400 inline-flex items-center justify-center shrink-0">
+                              <ArrowUpRight className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[13.5px] font-semibold text-white truncate">
+                                Withdraw · {item.network}
+                              </div>
+                              <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
+                                <span className="font-mono">{shortAddr}</span>
+                                <span>·</span>
+                                <span>{txDate}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-[13.5px] font-bold tabular-nums text-white">
+                              -{formatMoney(symbol, item.amount)}
+                            </div>
+                            <div className="text-[11px] font-semibold text-amber-400">
+                              Pending
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+                    const toCopy = item.direction === 'wallet-to-copy';
+                    return (
+                      <div key={item.id} className="py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-8 h-8 rounded-full bg-[#0b2a29] text-[#22c997] inline-flex items-center justify-center shrink-0">
+                            <ArrowDownUp className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[13.5px] font-semibold text-white truncate">
+                              {toCopy ? 'Wallet → Copy Trading' : 'Copy Trading → Wallet'}
+                            </div>
+                            <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
+                              <span className="font-mono">CT-930774</span>
+                              <span>·</span>
+                              <span>{txDate}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[13.5px] font-bold tabular-nums text-white">
+                            {formatMoney(symbol, item.amount)}
+                          </div>
+                          <div className="text-[11px] font-semibold text-[#22c997]">
+                            Completed
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* Legal & Risk Disclaimer */}
+        <footer className="pt-3 pb-4 text-[11.5px] leading-[1.6] text-[#7085ad] space-y-3">
           <p>
             AVO Markets Ltd. (Company No. 2026-00779, registered in Saint Lucia) offers
             exclusively Contracts for Difference (CFDs). We do not offer bonds, securities,
@@ -1369,7 +1381,7 @@ export function Dashboard({
             CFDs. Clients do not acquire ownership of any underlying asset.
           </p>
           <p>
-            <strong className="font-bold text-[#091124]">Risk Warning:</strong> CFDs are
+            <strong className="font-bold text-slate-200">Risk Warning:</strong> CFDs are
             complex instruments and come with a high risk of losing money rapidly due to
             leverage. You should consider whether you understand how CFDs work and whether
             you can afford to take the high risk of losing your money.
@@ -1377,82 +1389,181 @@ export function Dashboard({
         </footer>
       </main>
 
-      {/* Lightweight Interactive Dialogs */}
+      {/* Fixed Bottom Navigation Bar matching screenshot */}
+      <nav
+        aria-label="Dashboard navigation"
+        className="fixed bottom-0 inset-x-0 z-40 bg-[#07112c]/95 backdrop-blur-md border-t border-white/[0.08]"
+      >
+        <div className="max-w-5xl mx-auto px-1 sm:px-4 h-16 grid grid-cols-6 items-center">
+          <button
+            type="button"
+            onClick={() => openHomeAndScroll()}
+            className={`flex flex-col items-center justify-center gap-1 py-1 transition-colors ${
+              activeTab === 'home' ? 'text-[#4da3ff]' : 'text-[#8ea2c7] hover:text-white'
+            }`}
+          >
+            <LayoutGrid className="w-5 h-5" />
+            <span className="text-[10.5px] font-medium leading-none">Home</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openHomeAndScroll('dash-accounts')}
+            className="flex flex-col items-center justify-center gap-1 py-1 text-[#8ea2c7] hover:text-white transition-colors"
+          >
+            <Wallet className="w-5 h-5" />
+            <span className="text-[10.5px] font-medium leading-none">Accounts</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDialog({ type: 'funds' })}
+            className="flex flex-col items-center justify-center gap-1 py-1 text-[#8ea2c7] hover:text-white transition-colors"
+          >
+            <Banknote className="w-5 h-5" />
+            <span className="text-[10.5px] font-medium leading-none">Funds</span>
+          </button>
+          <button
+            type="button"
+            onClick={openCopyTab}
+            className={`flex flex-col items-center justify-center gap-1 py-1 transition-colors ${
+              activeTab === 'copy' ? 'text-[#4da3ff]' : 'text-[#8ea2c7] hover:text-white'
+            }`}
+          >
+            <Copy className="w-5 h-5" />
+            <span className="text-[10.5px] font-medium leading-none">Copy Trading</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openHomeAndScroll('dash-history')}
+            className="flex flex-col items-center justify-center gap-1 py-1 text-[#8ea2c7] hover:text-white transition-colors"
+          >
+            <History className="w-5 h-5" />
+            <span className="text-[10.5px] font-medium leading-none">History</span>
+          </button>
+          <button
+            type="button"
+            onClick={onTriggerOpenAccountError}
+            className="flex flex-col items-center justify-center gap-1 py-1 text-[#8ea2c7] hover:text-white transition-colors"
+          >
+            <Handshake className="w-5 h-5" />
+            <span className="text-[10.5px] font-medium leading-none">IB</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Dark Navy Interactive Dialogs */}
       {dialog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#061029]/60 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#030817]/80 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           onClick={() => setDialog(null)}
         >
           <div
-            className="w-full max-w-md rounded-[22px] bg-white border border-slate-200 shadow-2xl p-6"
+            className="w-full max-w-md rounded-[22px] bg-[#111e42] border border-[#24396b] shadow-2xl p-6 max-h-[88vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
-              <h3 className="text-[18px] font-extrabold text-[#091124]">
+              <h3 className="text-[18px] font-extrabold text-white">
                 {dialog.type === 'deposit' && 'Deposit funds'}
                 {dialog.type === 'withdraw' && 'Withdraw funds'}
                 {dialog.type === 'transfer' && 'Internal transfer'}
+                {dialog.type === 'funds' && 'Funds'}
                 {dialog.type === 'verification' && 'Identity verification'}
                 {dialog.type === 'twofa' && 'Two-step verification'}
                 {dialog.type === 'privacy' && 'Privacy policy'}
-                {dialog.type === 'smartbot' && 'SmartBot'}
                 {dialog.type === 'news' && activeNews?.fullTitle}
               </h3>
               <button
                 type="button"
                 onClick={() => setDialog(null)}
                 aria-label="Close dialog"
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 inline-flex items-center justify-center text-slate-600 shrink-0"
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 inline-flex items-center justify-center text-slate-200 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="mt-4 text-[13.5px] leading-[1.6] text-slate-600">
+            <div className="mt-4 text-[13.5px] leading-[1.6] text-[#9eb2d4]">
+              {dialog.type === 'funds' && (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={openDepositDialog}
+                    className="w-full py-3 px-4 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white font-semibold flex items-center justify-between"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Download className="w-4 h-4" />
+                      Deposit (USDT / BNB)
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openWithdrawDialog}
+                    className="w-full py-3 px-4 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-white font-semibold flex items-center justify-between"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <ArrowUpRight className="w-4 h-4" />
+                      Withdraw (USDT / BNB)
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openTransferDialog}
+                    className="w-full py-3 px-4 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-white font-semibold flex items-center justify-between"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <ArrowDownUp className="w-4 h-4" />
+                      Internal Transfer
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
               {dialog.type === 'deposit' && (
                 depositSuccess ? (
                   <div className="py-2 space-y-4">
                     <div className="flex flex-col items-center text-center gap-2">
-                      <span className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
+                      <span className="w-12 h-12 rounded-full bg-[#0b2a29] border border-[#22c997]/40 text-[#22c997] inline-flex items-center justify-center">
                         <CheckCircle2 className="w-6 h-6" />
                       </span>
-                      <div className="text-[16px] font-extrabold text-[#091124]">
+                      <div className="text-[16px] font-extrabold text-white">
                         Deposit submitted
                       </div>
-                      <p className="text-[13px] text-slate-500">
+                      <p className="text-[13px] text-[#8ea2c7]">
                         Your deposit request for{' '}
-                        <strong className="text-[#091124] tabular-nums">
+                        <strong className="text-white tabular-nums">
                           {formatMoney(symbol, depositSuccess.amount)}
                         </strong>{' '}
-                        via <strong className="text-[#091124]">{depositSuccess.network}</strong>{' '}
+                        via <strong className="text-white">{depositSuccess.network}</strong>{' '}
                         has been received.
                       </p>
                     </div>
 
-                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 p-3.5 space-y-2 text-[12.5px]">
+                    <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] p-3.5 space-y-2 text-[12.5px]">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Network</span>
-                        <span className="font-bold text-[#091124]">
+                        <span className="text-[#8ea2c7]">Network</span>
+                        <span className="font-bold text-white">
                           {depositSuccess.network} (BEP20)
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Amount</span>
-                        <span className="font-bold tabular-nums text-[#091124]">
+                        <span className="text-[#8ea2c7]">Amount</span>
+                        <span className="font-bold tabular-nums text-white">
                           {formatMoney(symbol, depositSuccess.amount)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Status</span>
-                        <span className="font-semibold text-amber-600">
+                        <span className="text-[#8ea2c7]">Status</span>
+                        <span className="font-semibold text-amber-400">
                           Pending confirmation
                         </span>
                       </div>
-                      <div className="pt-2 border-t border-slate-200/80">
-                        <div className="text-[11px] text-slate-500 mb-1">Address</div>
-                        <div className="font-mono text-[11px] text-[#091124] break-all">
+                      <div className="pt-2 border-t border-[#1b2e5b]">
+                        <div className="text-[11px] text-[#8ea2c7] mb-1">Address</div>
+                        <div className="font-mono text-[11px] text-white break-all">
                           {depositSuccess.address}
                         </div>
                       </div>
@@ -1465,16 +1576,15 @@ export function Dashboard({
                         setDepositNetwork(null);
                         setDepositAmountInput('');
                       }}
-                      className="w-full py-2.5 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[13.5px] font-semibold transition-colors"
+                      className="w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[13.5px] font-semibold transition-colors"
                     >
                       Make another deposit
                     </button>
                   </div>
                 ) : (
                   <form onSubmit={handleSubmitDeposit} className="space-y-4">
-                    {/* Step 1: Select Network */}
                     <div>
-                      <label className="block text-[12.5px] font-semibold text-[#091124] mb-2">
+                      <label className="block text-[12.5px] font-semibold text-white mb-2">
                         Select network
                       </label>
                       <div className="grid grid-cols-2 gap-2.5">
@@ -1490,24 +1600,24 @@ export function Dashboard({
                               }}
                               className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
                                 selected
-                                  ? 'border-[#1a65ff] bg-[#eef4ff] ring-2 ring-[#1a65ff]/15'
-                                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                                  ? 'border-[#1d6dff] bg-[#0d2252] ring-2 ring-[#1d6dff]/25'
+                                  : 'border-[#1e315c] bg-[#0a1533] hover:border-[#2c4070]'
                               }`}
                             >
                               <span
                                 className={`w-8 h-8 rounded-full font-extrabold text-[13px] inline-flex items-center justify-center shrink-0 ${
                                   net === 'USDT'
-                                    ? 'bg-emerald-500 text-white'
-                                    : 'bg-amber-400 text-[#091124]'
+                                    ? 'bg-[#22c997] text-[#06131a]'
+                                    : 'bg-amber-400 text-[#07112c]'
                                 }`}
                               >
                                 {net === 'USDT' ? 'T' : 'B'}
                               </span>
                               <div className="min-w-0">
-                                <div className="text-[13.5px] font-bold text-[#091124] leading-tight">
+                                <div className="text-[13.5px] font-bold text-white leading-tight">
                                   {net}
                                 </div>
-                                <div className="text-[11px] text-slate-500">BEP20</div>
+                                <div className="text-[11px] text-[#8ea2c7]">BEP20</div>
                               </div>
                             </button>
                           );
@@ -1515,12 +1625,11 @@ export function Dashboard({
                       </div>
                     </div>
 
-                    {/* Step 2 & 3: Address & Amount appear after selecting a network */}
                     {depositNetwork && (
                       <>
-                        <div className="rounded-xl border border-slate-200 bg-[#f8faff] p-3.5 space-y-2">
+                        <div className="rounded-xl border border-[#1b2e5b] bg-[#0a1533] p-3.5 space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[12px] font-semibold text-[#091124]">
+                            <span className="text-[12px] font-semibold text-white">
                               {depositNetwork} deposit address
                             </span>
                             <button
@@ -1528,8 +1637,8 @@ export function Dashboard({
                               onClick={handleCopyDepositAddress}
                               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
                                 depositCopied
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : 'bg-white text-[#1a65ff] border border-slate-200 hover:bg-[#eef4ff]'
+                                  ? 'bg-[#0b2a29] text-[#22c997] border border-[#22c997]/40'
+                                  : 'bg-[#111e42] text-[#4da3ff] border border-[#24396b] hover:bg-[#192b59]'
                               }`}
                             >
                               {depositCopied ? (
@@ -1545,10 +1654,10 @@ export function Dashboard({
                               )}
                             </button>
                           </div>
-                          <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2 font-mono text-[11.5px] text-[#091124] break-all select-all">
+                          <div className="rounded-lg bg-[#07112c] border border-[#1b2e5b] px-3 py-2 font-mono text-[11.5px] text-white break-all select-all">
                             {DEPOSIT_ADDRESS}
                           </div>
-                          <p className="text-[11px] text-slate-500">
+                          <p className="text-[11px] text-[#8ea2c7]">
                             Send only {depositNetwork} (BEP20) to this address.
                           </p>
                         </div>
@@ -1556,12 +1665,12 @@ export function Dashboard({
                         <div>
                           <label
                             htmlFor="deposit-amount"
-                            className="block text-[12.5px] font-semibold text-[#091124] mb-1.5"
+                            className="block text-[12.5px] font-semibold text-white mb-1.5"
                           >
                             Amount ({currency})
                           </label>
                           <div className="relative flex items-center">
-                            <span className="absolute left-3.5 text-[15px] font-bold text-slate-400 pointer-events-none">
+                            <span className="absolute left-3.5 text-[15px] font-bold text-[#8ea2c7] pointer-events-none">
                               {symbol}
                             </span>
                             <input
@@ -1576,7 +1685,7 @@ export function Dashboard({
                                 setDepositAmountInput(e.target.value);
                                 setDepositError('');
                               }}
-                              className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[16px] font-bold tabular-nums text-[#091124] transition-all"
+                              className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-[#24396b] bg-[#0a1533] focus:border-[#1d6dff] focus:ring-2 focus:ring-[#1d6dff]/20 outline-none text-[16px] font-bold tabular-nums text-white transition-all"
                             />
                           </div>
 
@@ -1589,7 +1698,7 @@ export function Dashboard({
                                   setDepositAmountInput(amt.toFixed(2));
                                   setDepositError('');
                                 }}
-                                className="py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#eef4ff] hover:border-[#1a65ff]/40 hover:text-[#1a65ff] text-[11.5px] font-semibold text-slate-600 transition-colors"
+                                className="py-1.5 rounded-lg border border-[#1e315c] bg-[#0a1533] hover:bg-[#192b59] hover:border-[#1d6dff]/50 text-[11.5px] font-semibold text-[#9eb2d4] hover:text-white transition-colors"
                               >
                                 {symbol}{amt}
                               </button>
@@ -1597,7 +1706,7 @@ export function Dashboard({
                           </div>
 
                           {depositError && (
-                            <p className="mt-2 text-[12px] font-medium text-rose-600">
+                            <p className="mt-2 text-[12px] font-medium text-rose-400">
                               {depositError}
                             </p>
                           )}
@@ -1606,7 +1715,7 @@ export function Dashboard({
                         <button
                           type="submit"
                           disabled={!isValidDepositAmount}
-                          className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] disabled:opacity-45 disabled:hover:bg-[#1a65ff] text-white text-[14px] font-semibold transition-all shadow-[0_6px_16px_rgba(26,101,255,0.2)]"
+                          className="w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] disabled:opacity-45 disabled:hover:bg-[#1d6dff] text-white text-[14px] font-semibold transition-all shadow-[0_8px_20px_rgba(29,109,255,0.28)]"
                         >
                           Submit
                         </button>
@@ -1615,54 +1724,55 @@ export function Dashboard({
                   </form>
                 )
               )}
+
               {dialog.type === 'withdraw' && (
                 withdrawSuccess ? (
                   <div className="py-2 space-y-4">
                     <div className="flex flex-col items-center text-center gap-2">
-                      <span className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
+                      <span className="w-12 h-12 rounded-full bg-[#0b2a29] border border-[#22c997]/40 text-[#22c997] inline-flex items-center justify-center">
                         <CheckCircle2 className="w-6 h-6" />
                       </span>
-                      <div className="text-[16px] font-extrabold text-[#091124]">
+                      <div className="text-[16px] font-extrabold text-white">
                         Withdrawal submitted
                       </div>
-                      <p className="text-[13px] text-slate-500">
+                      <p className="text-[13px] text-[#8ea2c7]">
                         Your withdrawal request for{' '}
-                        <strong className="text-[#091124] tabular-nums">
+                        <strong className="text-white tabular-nums">
                           {formatMoney(symbol, withdrawSuccess.amount)}
                         </strong>{' '}
-                        via <strong className="text-[#091124]">{withdrawSuccess.network}</strong>{' '}
+                        via <strong className="text-white">{withdrawSuccess.network}</strong>{' '}
                         is being processed.
                       </p>
                     </div>
 
-                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 p-3.5 space-y-2 text-[12.5px]">
+                    <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] p-3.5 space-y-2 text-[12.5px]">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Network</span>
-                        <span className="font-bold text-[#091124]">
+                        <span className="text-[#8ea2c7]">Network</span>
+                        <span className="font-bold text-white">
                           {withdrawSuccess.network} (BEP20)
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Amount</span>
-                        <span className="font-bold tabular-nums text-[#091124]">
+                        <span className="text-[#8ea2c7]">Amount</span>
+                        <span className="font-bold tabular-nums text-white">
                           {formatMoney(symbol, withdrawSuccess.amount)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Remaining Wallet</span>
-                        <span className="font-bold tabular-nums text-[#091124]">
+                        <span className="text-[#8ea2c7]">Remaining Wallet</span>
+                        <span className="font-bold tabular-nums text-white">
                           {formattedWallet}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Status</span>
-                        <span className="font-semibold text-amber-600">
+                        <span className="text-[#8ea2c7]">Status</span>
+                        <span className="font-semibold text-amber-400">
                           Pending review
                         </span>
                       </div>
-                      <div className="pt-2 border-t border-slate-200/80">
-                        <div className="text-[11px] text-slate-500 mb-1">Destination address</div>
-                        <div className="font-mono text-[11px] text-[#091124] break-all">
+                      <div className="pt-2 border-t border-[#1b2e5b]">
+                        <div className="text-[11px] text-[#8ea2c7] mb-1">Destination address</div>
+                        <div className="font-mono text-[11px] text-white break-all">
                           {withdrawSuccess.address}
                         </div>
                       </div>
@@ -1676,24 +1786,22 @@ export function Dashboard({
                         setWithdrawAddress('');
                         setWithdrawAmountInput('');
                       }}
-                      className="w-full py-2.5 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[13.5px] font-semibold transition-colors"
+                      className="w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[13.5px] font-semibold transition-colors"
                     >
                       Make another withdrawal
                     </button>
                   </div>
                 ) : (
                   <form onSubmit={handleSubmitWithdraw} className="space-y-4">
-                    {/* Available Wallet balance strip */}
-                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 px-3.5 py-2.5 flex items-center justify-between text-[12.5px]">
-                      <span className="text-slate-500">Available (Wallet)</span>
-                      <span className="font-bold tabular-nums text-[#091124]">
+                    <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] px-3.5 py-2.5 flex items-center justify-between text-[12.5px]">
+                      <span className="text-[#8ea2c7]">Available (Wallet)</span>
+                      <span className="font-bold tabular-nums text-white">
                         {formattedWallet}
                       </span>
                     </div>
 
-                    {/* Step 1: Select Network */}
                     <div>
-                      <label className="block text-[12.5px] font-semibold text-[#091124] mb-2">
+                      <label className="block text-[12.5px] font-semibold text-white mb-2">
                         Select network
                       </label>
                       <div className="grid grid-cols-2 gap-2.5">
@@ -1709,24 +1817,24 @@ export function Dashboard({
                               }}
                               className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
                                 selected
-                                  ? 'border-[#1a65ff] bg-[#eef4ff] ring-2 ring-[#1a65ff]/15'
-                                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                                  ? 'border-[#1d6dff] bg-[#0d2252] ring-2 ring-[#1d6dff]/25'
+                                  : 'border-[#1e315c] bg-[#0a1533] hover:border-[#2c4070]'
                               }`}
                             >
                               <span
                                 className={`w-8 h-8 rounded-full font-extrabold text-[13px] inline-flex items-center justify-center shrink-0 ${
                                   net === 'USDT'
-                                    ? 'bg-emerald-500 text-white'
-                                    : 'bg-amber-400 text-[#091124]'
+                                    ? 'bg-[#22c997] text-[#06131a]'
+                                    : 'bg-amber-400 text-[#07112c]'
                                 }`}
                               >
                                 {net === 'USDT' ? 'T' : 'B'}
                               </span>
                               <div className="min-w-0">
-                                <div className="text-[13.5px] font-bold text-[#091124] leading-tight">
+                                <div className="text-[13.5px] font-bold text-white leading-tight">
                                   {net}
                                 </div>
-                                <div className="text-[11px] text-slate-500">BEP20</div>
+                                <div className="text-[11px] text-[#8ea2c7]">BEP20</div>
                               </div>
                             </button>
                           );
@@ -1736,11 +1844,10 @@ export function Dashboard({
 
                     {withdrawNetwork && (
                       <>
-                        {/* Step 2: Destination Wallet Address */}
                         <div>
                           <label
                             htmlFor="withdraw-address"
-                            className="block text-[12.5px] font-semibold text-[#091124] mb-1.5"
+                            className="block text-[12.5px] font-semibold text-white mb-1.5"
                           >
                             {withdrawNetwork} wallet address (BEP20)
                           </label>
@@ -1755,25 +1862,24 @@ export function Dashboard({
                               setWithdrawAddress(e.target.value);
                               setWithdrawError('');
                             }}
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[13px] font-mono text-[#091124] transition-all"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#24396b] bg-[#0a1533] focus:border-[#1d6dff] focus:ring-2 focus:ring-[#1d6dff]/20 outline-none text-[13px] font-mono text-white transition-all"
                           />
                         </div>
 
-                        {/* Step 3: Amount */}
                         <div>
                           <div className="flex items-center justify-between mb-1.5">
                             <label
                               htmlFor="withdraw-amount"
-                              className="text-[12.5px] font-semibold text-[#091124]"
+                              className="text-[12.5px] font-semibold text-white"
                             >
                               Amount ({currency})
                             </label>
-                            <span className="text-[11.5px] text-slate-500 tabular-nums">
+                            <span className="text-[11.5px] text-[#8ea2c7] tabular-nums">
                               Max: {formattedWallet}
                             </span>
                           </div>
                           <div className="relative flex items-center">
-                            <span className="absolute left-3.5 text-[15px] font-bold text-slate-400 pointer-events-none">
+                            <span className="absolute left-3.5 text-[15px] font-bold text-[#8ea2c7] pointer-events-none">
                               {symbol}
                             </span>
                             <input
@@ -1788,7 +1894,7 @@ export function Dashboard({
                                 setWithdrawAmountInput(e.target.value);
                                 setWithdrawError('');
                               }}
-                              className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[16px] font-bold tabular-nums text-[#091124] transition-all"
+                              className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-[#24396b] bg-[#0a1533] focus:border-[#1d6dff] focus:ring-2 focus:ring-[#1d6dff]/20 outline-none text-[16px] font-bold tabular-nums text-white transition-all"
                             />
                           </div>
 
@@ -1803,7 +1909,7 @@ export function Dashboard({
                                 key={opt.label}
                                 type="button"
                                 onClick={() => handleSelectWithdrawPercent(opt.pct)}
-                                className="py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#eef4ff] hover:border-[#1a65ff]/40 hover:text-[#1a65ff] text-[11.5px] font-semibold text-slate-600 transition-colors"
+                                className="py-1.5 rounded-lg border border-[#1e315c] bg-[#0a1533] hover:bg-[#192b59] hover:border-[#1d6dff]/50 text-[11.5px] font-semibold text-[#9eb2d4] hover:text-white transition-colors"
                               >
                                 {opt.label}
                               </button>
@@ -1811,24 +1917,23 @@ export function Dashboard({
                           </div>
 
                           {withdrawError && (
-                            <p className="mt-2 text-[12px] font-medium text-rose-600">
+                            <p className="mt-2 text-[12px] font-medium text-rose-400">
                               {withdrawError}
                             </p>
                           )}
                         </div>
 
-                        {/* Summary */}
-                        <div className="rounded-xl bg-[#f4f6fa] px-3.5 py-2.5 space-y-1.5 text-[12px]">
+                        <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] px-3.5 py-2.5 space-y-1.5 text-[12px]">
                           <div className="flex items-center justify-between">
-                            <span className="text-slate-500">Network fee</span>
-                            <span className="font-semibold text-emerald-600">
+                            <span className="text-[#8ea2c7]">Network fee</span>
+                            <span className="font-semibold text-[#22c997]">
                               {formatMoney(symbol, 0)}
                             </span>
                           </div>
                           {isValidWithdrawForm && (
-                            <div className="pt-1.5 mt-1 border-t border-slate-200/80 flex items-center justify-between">
-                              <span className="text-slate-500">Remaining Wallet balance</span>
-                              <span className="font-bold tabular-nums text-[#091124]">
+                            <div className="pt-1.5 mt-1 border-t border-[#1b2e5b] flex items-center justify-between">
+                              <span className="text-[#8ea2c7]">Remaining Wallet balance</span>
+                              <span className="font-bold tabular-nums text-white">
                                 {formatMoney(
                                   symbol,
                                   roundMoney(walletState.walletBalance - parsedWithdrawAmount)
@@ -1841,7 +1946,7 @@ export function Dashboard({
                         <button
                           type="submit"
                           disabled={!isValidWithdrawForm}
-                          className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] disabled:opacity-45 disabled:hover:bg-[#1a65ff] text-white text-[14px] font-semibold transition-all shadow-[0_6px_16px_rgba(26,101,255,0.2)]"
+                          className="w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] disabled:opacity-45 disabled:hover:bg-[#1d6dff] text-white text-[14px] font-semibold transition-all shadow-[0_8px_20px_rgba(29,109,255,0.28)]"
                         >
                           {isValidWithdrawForm
                             ? `Withdraw ${formatMoney(symbol, roundMoney(parsedWithdrawAmount))}`
@@ -1852,18 +1957,19 @@ export function Dashboard({
                   </form>
                 )
               )}
+
               {dialog.type === 'transfer' && (
                 transferSuccess ? (
                   <div className="py-2 space-y-4">
                     <div className="flex flex-col items-center text-center gap-2">
-                      <span className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
+                      <span className="w-12 h-12 rounded-full bg-[#0b2a29] border border-[#22c997]/40 text-[#22c997] inline-flex items-center justify-center">
                         <CheckCircle2 className="w-6 h-6" />
                       </span>
-                      <div className="text-[16px] font-extrabold text-[#091124]">
+                      <div className="text-[16px] font-extrabold text-white">
                         Transfer completed
                       </div>
-                      <p className="text-[13px] text-slate-500">
-                        <strong className="text-[#091124] tabular-nums">
+                      <p className="text-[13px] text-[#8ea2c7]">
+                        <strong className="text-white tabular-nums">
                           {formatMoney(symbol, transferSuccess.amount)}
                         </strong>{' '}
                         moved{' '}
@@ -1873,18 +1979,18 @@ export function Dashboard({
                       </p>
                     </div>
 
-                    <div className="rounded-xl bg-[#f4f6fa] border border-slate-200/80 p-3.5 space-y-2 text-[12.5px]">
+                    <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] p-3.5 space-y-2 text-[12.5px]">
                       {walletState.walletBalance > 0 && (
                         <div className="flex items-center justify-between">
-                          <span className="text-slate-500">Account balance (Wallet)</span>
-                          <span className="font-bold tabular-nums text-[#091124]">
+                          <span className="text-[#8ea2c7]">Account balance (Wallet)</span>
+                          <span className="font-bold tabular-nums text-white">
                             {formattedWallet}
                           </span>
                         </div>
                       )}
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Copy Trading (CT-930774)</span>
-                        <span className="font-bold tabular-nums text-[#091124]">
+                        <span className="text-[#8ea2c7]">Copy Trading (CT-930774)</span>
+                        <span className="font-bold tabular-nums text-white">
                           {formattedCopy}
                         </span>
                       </div>
@@ -1896,40 +2002,39 @@ export function Dashboard({
                         setTransferSuccess(null);
                         setTransferAmountInput('');
                       }}
-                      className="w-full py-2.5 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[13.5px] font-semibold transition-colors"
+                      className="w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[13.5px] font-semibold transition-colors"
                     >
                       Make another transfer
                     </button>
                   </div>
                 ) : (
                   <form onSubmit={handleSubmitTransfer} className="space-y-4">
-                    <p className="text-[12.5px] text-slate-500 -mt-2">
+                    <p className="text-[12.5px] text-[#8ea2c7] -mt-2">
                       Instant internal transfer · Zero fee
                     </p>
 
-                    {/* From / To Accounts Card with Swap */}
-                    <div className="relative rounded-2xl border border-slate-200 bg-[#f8faff] overflow-hidden">
-                      <div className="p-3.5 pr-12 flex items-center justify-between gap-3 border-b border-slate-200/80">
+                    <div className="relative rounded-2xl border border-[#1b2e5b] bg-[#0a1533] overflow-hidden">
+                      <div className="p-3.5 pr-12 flex items-center justify-between gap-3 border-b border-[#1b2e5b]">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <FlagCircle code="US" size="md" />
                           <div className="min-w-0">
-                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#7085ad]">
                               From
                             </div>
-                            <div className="text-[13.5px] font-bold text-[#091124] truncate">
+                            <div className="text-[13.5px] font-bold text-white truncate">
                               {transferDirection === 'wallet-to-copy'
                                 ? 'Account balance'
                                 : 'Copy Trading'}
                             </div>
-                            <div className="text-[11.5px] text-slate-500 font-mono">
+                            <div className="text-[11.5px] text-[#8ea2c7] font-mono">
                               {transferDirection === 'wallet-to-copy' ? 'Wallet' : 'CT-930774'}
                             </div>
                           </div>
                         </div>
                         {!(transferDirection === 'wallet-to-copy' && walletState.walletBalance <= 0) && (
                           <div className="text-right shrink-0">
-                            <div className="text-[10.5px] text-slate-400">Available</div>
-                            <div className="text-[13px] font-bold tabular-nums text-[#091124]">
+                            <div className="text-[10.5px] text-[#7085ad]">Available</div>
+                            <div className="text-[13px] font-bold tabular-nums text-white">
                               {transferDirection === 'wallet-to-copy'
                                 ? formattedWallet
                                 : formattedCopy}
@@ -1943,7 +2048,7 @@ export function Dashboard({
                         onClick={handleSwapTransferDirection}
                         aria-label="Swap source and destination accounts"
                         title="Swap accounts"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white border border-slate-200 shadow-sm hover:border-[#1a65ff] hover:text-[#1a65ff] text-slate-600 inline-flex items-center justify-center transition-colors z-10"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-[#111e42] border border-[#2c4070] shadow-sm hover:border-[#1d6dff] hover:text-[#4da3ff] text-white inline-flex items-center justify-center transition-colors z-10"
                       >
                         <ArrowDownUp className="w-3.5 h-3.5" />
                       </button>
@@ -1952,23 +2057,23 @@ export function Dashboard({
                         <div className="flex items-center gap-2.5 min-w-0">
                           <FlagCircle code="US" size="md" />
                           <div className="min-w-0">
-                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#7085ad]">
                               To
                             </div>
-                            <div className="text-[13.5px] font-bold text-[#091124] truncate">
+                            <div className="text-[13.5px] font-bold text-white truncate">
                               {transferDirection === 'wallet-to-copy'
                                 ? 'Copy Trading'
                                 : 'Account balance'}
                             </div>
-                            <div className="text-[11.5px] text-slate-500 font-mono">
+                            <div className="text-[11.5px] text-[#8ea2c7] font-mono">
                               {transferDirection === 'wallet-to-copy' ? 'CT-930774' : 'Wallet'}
                             </div>
                           </div>
                         </div>
                         {!(transferDirection === 'copy-to-wallet' && walletState.walletBalance <= 0) && (
                           <div className="text-right shrink-0">
-                            <div className="text-[10.5px] text-slate-400">Balance</div>
-                            <div className="text-[13px] font-bold tabular-nums text-[#091124]">
+                            <div className="text-[10.5px] text-[#7085ad]">Balance</div>
+                            <div className="text-[13px] font-bold tabular-nums text-white">
                               {transferDirection === 'wallet-to-copy'
                                 ? formattedCopy
                                 : formattedWallet}
@@ -1978,21 +2083,20 @@ export function Dashboard({
                       </div>
                     </div>
 
-                    {/* Amount Input */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label
                           htmlFor="transfer-amount"
-                          className="text-[12.5px] font-semibold text-[#091124]"
+                          className="text-[12.5px] font-semibold text-white"
                         >
                           Amount ({currency})
                         </label>
-                        <span className="text-[11.5px] text-slate-500 tabular-nums">
+                        <span className="text-[11.5px] text-[#8ea2c7] tabular-nums">
                           Max: {formatMoney(symbol, sourceBalance)}
                         </span>
                       </div>
                       <div className="relative flex items-center">
-                        <span className="absolute left-3.5 text-[15px] font-bold text-slate-400 pointer-events-none">
+                        <span className="absolute left-3.5 text-[15px] font-bold text-[#8ea2c7] pointer-events-none">
                           {symbol}
                         </span>
                         <input
@@ -2007,11 +2111,10 @@ export function Dashboard({
                             setTransferAmountInput(e.target.value);
                             setTransferError('');
                           }}
-                          className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-[#1a65ff] focus:ring-2 focus:ring-[#1a65ff]/15 outline-none text-[16px] font-bold tabular-nums text-[#091124] transition-all"
+                          className="w-full pl-8 pr-4 py-2.5 rounded-xl border border-[#24396b] bg-[#0a1533] focus:border-[#1d6dff] focus:ring-2 focus:ring-[#1d6dff]/20 outline-none text-[16px] font-bold tabular-nums text-white transition-all"
                         />
                       </div>
 
-                      {/* Quick Select Percentage Chips */}
                       <div className="mt-2 grid grid-cols-4 gap-1.5">
                         {[
                           { label: '25%', pct: 0.25 },
@@ -2023,7 +2126,7 @@ export function Dashboard({
                             key={opt.label}
                             type="button"
                             onClick={() => handleSelectTransferPercent(opt.pct)}
-                            className="py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#eef4ff] hover:border-[#1a65ff]/40 hover:text-[#1a65ff] text-[11.5px] font-semibold text-slate-600 transition-colors"
+                            className="py-1.5 rounded-lg border border-[#1e315c] bg-[#0a1533] hover:bg-[#192b59] hover:border-[#1d6dff]/50 text-[11.5px] font-semibold text-[#9eb2d4] hover:text-white transition-colors"
                           >
                             {opt.label}
                           </button>
@@ -2031,49 +2134,29 @@ export function Dashboard({
                       </div>
 
                       {transferError && (
-                        <p className="mt-2 text-[12px] font-medium text-rose-600">
+                        <p className="mt-2 text-[12px] font-medium text-rose-400">
                           {transferError}
                         </p>
                       )}
                     </div>
 
-                    {/* Transfer Summary */}
-                    <div className="rounded-xl bg-[#f4f6fa] px-3.5 py-2.5 space-y-1.5 text-[12px]">
+                    <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] px-3.5 py-2.5 space-y-1.5 text-[12px]">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Transfer fee</span>
-                        <span className="font-semibold text-emerald-600">
+                        <span className="text-[#8ea2c7]">Transfer fee</span>
+                        <span className="font-semibold text-[#22c997]">
                           {formatMoney(symbol, 0)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Processing time</span>
-                        <span className="font-semibold text-[#091124]">Instant</span>
+                        <span className="text-[#8ea2c7]">Processing time</span>
+                        <span className="font-semibold text-white">Instant</span>
                       </div>
-                      {isValidTransferAmount && (
-                        <div className="pt-1.5 mt-1 border-t border-slate-200/80 flex items-center justify-between">
-                          <span className="text-slate-500">
-                            {transferDirection === 'wallet-to-copy'
-                              ? 'New CT-930774 balance'
-                              : 'New Wallet balance'}
-                          </span>
-                          <span className="font-bold tabular-nums text-[#091124]">
-                            {formatMoney(
-                              symbol,
-                              roundMoney(
-                                (transferDirection === 'wallet-to-copy'
-                                  ? walletState.copyBalance
-                                  : walletState.walletBalance) + parsedTransferAmount
-                              )
-                            )}
-                          </span>
-                        </div>
-                      )}
                     </div>
 
                     <button
                       type="submit"
                       disabled={!isValidTransferAmount}
-                      className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] disabled:opacity-45 disabled:hover:bg-[#1a65ff] text-white text-[14px] font-semibold transition-all shadow-[0_6px_16px_rgba(26,101,255,0.2)]"
+                      className="w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] disabled:opacity-45 disabled:hover:bg-[#1d6dff] text-white text-[14px] font-semibold transition-all shadow-[0_8px_20px_rgba(29,109,255,0.28)]"
                     >
                       {isValidTransferAmount
                         ? `Transfer ${formatMoney(symbol, roundMoney(parsedTransferAmount))}`
@@ -2082,61 +2165,52 @@ export function Dashboard({
                   </form>
                 )
               )}
+
               {dialog.type === 'verification' && (
                 <div className="space-y-2.5">
-                  <div className="inline-flex items-center gap-1.5 text-emerald-600 font-semibold text-[13px]">
+                  <div className="inline-flex items-center gap-1.5 text-[#22c997] font-semibold text-[13px]">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Verified · Approved</span>
                   </div>
-                  <p className="text-[14.5px] font-semibold text-[#091124]">
+                  <p className="text-[14.5px] font-semibold text-white">
                     Your account has been successfully verified.
                   </p>
                 </div>
               )}
+
               {dialog.type === 'twofa' && (
                 <div className="space-y-4">
-                  <p>
+                  <p className="text-[#8ea2c7]">
                     {twoFaEnabled
                       ? 'Two-step verification preview is currently enabled for this session.'
                       : 'Add an authenticator step to help safeguard account sign-ins and withdrawals.'}
                   </p>
                   <button
                     type="button"
-                    onClick={() => {
-                      setTwoFaEnabled((p) => !p);
-                    }}
-                    className="w-full py-2.5 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white font-semibold inline-flex items-center justify-center gap-2"
+                    onClick={() => setTwoFaEnabled((p) => !p)}
+                    className="w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white font-semibold inline-flex items-center justify-center gap-2"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>{twoFaEnabled ? 'Disable preview 2FA' : 'Enable preview 2FA'}</span>
                   </button>
                 </div>
               )}
+
               {dialog.type === 'privacy' && (
-                <p>
+                <p className="text-[#8ea2c7]">
                   AVO Markets Ltd. shares only the minimum account details necessary (name,
                   email, phone number, language) when you explicitly consent to activating
                   SmartBot integration.
                 </p>
               )}
-              {dialog.type === 'smartbot' && (
-                <div className="space-y-2.5">
-                  <div className="inline-flex items-center gap-1.5 text-[#1a65ff] font-semibold text-[13px]">
-                    <Clock className="w-4 h-4" />
-                    <span>Market schedule</span>
-                  </div>
-                  <p className="text-[14px] font-semibold text-[#091124]">
-                    Forex copy market is open Monday to Friday.
-                  </p>
-                </div>
-              )}
-              {dialog.type === 'news' && <p>{activeNews?.fullBody}</p>}
+
+              {dialog.type === 'news' && <p className="text-[#9eb2d4]">{activeNews?.fullBody}</p>}
             </div>
 
             <button
               type="button"
               onClick={() => setDialog(null)}
-              className="mt-5 w-full py-2.5 rounded-xl bg-[#f1f3f7] hover:bg-[#e5e9f0] text-[#091124] text-[13.5px] font-semibold transition-colors"
+              className="mt-5 w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-[13.5px] font-semibold transition-colors"
             >
               Close
             </button>
