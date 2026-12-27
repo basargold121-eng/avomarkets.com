@@ -177,6 +177,14 @@ function formatMoney(symbol: string, value: number): string {
   })}`;
 }
 
+function getGreetingByTime(date: Date = new Date()): string {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  if (hour >= 17 && hour < 21) return 'Good evening';
+  return 'Good night';
+}
+
 export function Dashboard({
   language,
   onChangeLanguage,
@@ -198,6 +206,7 @@ export function Dashboard({
   const [twoFaEnabled, setTwoFaEnabled] = useState(false);
 
   const [walletState, setWalletState] = useState<StoredWalletState>(() => loadWalletState());
+  const [greeting, setGreeting] = useState<string>(() => getGreetingByTime());
   const [transferDirection, setTransferDirection] = useState<TransferDirection>('wallet-to-copy');
   const [transferAmountInput, setTransferAmountInput] = useState('');
   const [transferError, setTransferError] = useState('');
@@ -209,6 +218,13 @@ export function Dashboard({
   const langRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLDivElement>(null);
   const newsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const updateGreeting = () => setGreeting(getGreetingByTime());
+    updateGreeting();
+    const timer = window.setInterval(updateGreeting, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     try {
@@ -479,7 +495,7 @@ export function Dashboard({
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-6 pb-10 space-y-5">
         {/* Greeting Title */}
         <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-[-0.02em] text-[#091124]">
-          Good afternoon, {displayName}
+          {greeting}, {displayName}
         </h1>
 
         {/* Total Value Card */}
