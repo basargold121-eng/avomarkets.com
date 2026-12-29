@@ -29,10 +29,12 @@ import { useAuth } from './AuthContext';
 import {
   BEP20_ADDRESS_REGEX,
   DEPOSIT_ADDRESS,
-  WALLET_STORAGE_KEY,
+  INITIAL_WALLET_BALANCE,
+  PRIMARY_INITIAL_WALLET_STATE,
   formatCountdown,
   formatMoney,
   getDailyCycleStatus,
+  getWalletStorageKey,
   loadWalletState,
   roundMoney,
   settlePendingCopyProfits,
@@ -163,7 +165,16 @@ export function Dashboard({
   const [dialog, setDialog] = useState<ActionDialog>(null);
   const [twoFaEnabled, setTwoFaEnabled] = useState(false);
 
-  const [walletState, setWalletState] = useState<StoredWalletState>(() => loadWalletState());
+  const isPrimaryAccount = !user?.id || user.id === 'admin-primary';
+  const walletStorageKey = getWalletStorageKey(user?.id);
+  const defaultWalletBalance = isPrimaryAccount ? INITIAL_WALLET_BALANCE : 0;
+  const [walletState, setWalletState] = useState<StoredWalletState>(() =>
+    loadWalletState(
+      walletStorageKey,
+      defaultWalletBalance,
+      isPrimaryAccount ? PRIMARY_INITIAL_WALLET_STATE : undefined
+    )
+  );
   const [greeting, setGreeting] = useState<string>(() => getGreetingByTime());
   const [now, setNow] = useState(() => new Date());
 
@@ -214,11 +225,11 @@ export function Dashboard({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(walletState));
+      window.localStorage.setItem(walletStorageKey, JSON.stringify(walletState));
     } catch {
       // Ignore storage write errors.
     }
-  }, [walletState]);
+  }, [walletState, walletStorageKey]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -234,6 +245,11 @@ export function Dashboard({
   }, []);
 
   const displayName = user?.fullName || 'ABUBAKKAR';
+  const nameParts = displayName.trim().split(/\s+/).filter(Boolean);
+  const avatarInitials =
+    nameParts.length >= 2
+      ? `${nameParts[0][0] || ''}${nameParts[1][0] || ''}`.toUpperCase()
+      : displayName.slice(0, 2).toUpperCase() || 'AB';
   const symbol = currency === 'EUR' ? '€' : '$';
   const totalBalance = roundMoney(walletState.walletBalance + walletState.copyBalance);
   const formattedTotal = formatMoney(symbol, totalBalance);
@@ -307,11 +323,12 @@ export function Dashboard({
     setDialog({ type: 'withdraw' });
   };
 
-  const openTransferDialog = () => {
+  const openTransferDialog = (preferredDirection?: TransferDirection) => {
     setTransferDirection(
-      walletState.walletBalance <= 0 && walletState.copyBalance > 0
-        ? 'copy-to-wallet'
-        : 'wallet-to-copy'
+      preferredDirection ??
+        (walletState.walletBalance <= 0 && walletState.copyBalance > 0
+          ? 'copy-to-wallet'
+          : 'wallet-to-copy')
     );
     setTransferAmountInput('');
     setTransferError('');
@@ -397,6 +414,14 @@ export function Dashboard({
 
   const handleSubmitWithdraw = (e: React.FormEvent) => {
     e.preventDefault();
+    if (walletState.walletBalance <= 0) {
+      setWithdrawError(
+        walletState.copyBalance > 0
+          ? 'Please transfer funds from Copy Trading to your Main Wallet before withdrawing.'
+          : 'No available balance in your Main Wallet.'
+      );
+      return;
+    }
     if (!withdrawNetwork) {
       setWithdrawError('Please select a network (USDT or BNB).');
       return;
@@ -620,14 +645,14 @@ export function Dashboard({
               )}
             </div>
 
-            {/* White Avatar button showing AB matching screenshot */}
+            {/* White Avatar button */}
             <button
               type="button"
               onClick={onOpenProfile}
               aria-label="Account profile"
               className="w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-[#07112c] text-[12px] font-extrabold inline-flex items-center justify-center tracking-wide transition-colors shrink-0"
             >
-              AB
+              {avatarInitials}
             </button>
 
             {/* Menu button */}
@@ -703,7 +728,7 @@ export function Dashboard({
             subscription={sub}
             onStartCopy={handleStartSmartBotCopy}
             onStopCopy={handleStopSmartBotCopy}
-            onOpenTransfer={openTransferDialog}
+            onOpenTransfer={() => openTransferDialog()}
           />
         ) : (
           <>
@@ -723,16 +748,36 @@ export function Dashboard({
                   <div className="mt-1 text-[34px] sm:text-[38px] font-extrabold leading-none tracking-[-0.03em] tabular-nums text-white">
                     {formattedTotal}
                   </div>
-                  <div className="mt-3 text-[12px] text-[#8ea2c7]">
-                    {walletState.walletBalance <= 0 && walletState.copyBalance > 0
-                      ? 'Copy Trading (CT-930774)'
-                      : 'Available'}
-                  </div>
-                  <div className="text-[14px] font-bold tabular-nums text-white">
-                    {walletState.walletBalance <= 0 && walletState.copyBalance > 0
-                      ? formattedCopy
-                      : formattedWallet}
-                  </div>
+                  {walletState.walletBalance <= 0 && walletState.copyBalance > 0 ? (
+                    <>
+                      <div className="mt-3 text-[12px] text-[#8ea2c7]">Copy Trading (CT-930774)</div>
+                      <div className="text-[14px] font-bold tabular-nums text-white">
+                        {formattedCopy}
+                      </div>
+                    </>
+                  ) : walletState.walletBalance > 0 && walletState.copyBalance > 0 ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                      <div>
+                        <div className="text-[11.5px] text-[#8ea2c7]">Available (Wallet)</div>
+                        <div className="text-[14px] font-bold tabular-nums text-white">
+                          {formattedWallet}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11.5px] text-[#8ea2c7]">Copy Trading (CT-930774)</div>
+                        <div className="text-[14px] font-bold tabular-nums text-[#22c997]">
+                          {formattedCopy}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mt-3 text-[12px] text-[#8ea2c7]">Available</div>
+                      <div className="text-[14px] font-bold tabular-nums text-white">
+                        {formattedWallet}
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* EUR / USD Segmented Switch */}
@@ -778,7 +823,7 @@ export function Dashboard({
                   </button>
                   <button
                     type="button"
-                    onClick={openTransferDialog}
+                    onClick={() => openTransferDialog()}
                     className="py-2.5 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-white text-[13.5px] font-semibold transition-colors"
                   >
                     Transfer
@@ -1177,17 +1222,21 @@ export function Dashboard({
               </div>
 
               {sub.active ? (
-                <div className="mt-3.5 flex items-center justify-between gap-2 text-[12.5px]">
+                <button
+                  type="button"
+                  onClick={openCopyTab}
+                  className="mt-3.5 w-full flex items-center justify-between gap-2 text-[12.5px] text-left hover:opacity-90 transition-opacity"
+                >
                   <span
                     className={`inline-flex items-center gap-1.5 font-semibold ${
-                      cycle.phase === 'running' ? 'text-[#22c997]' : 'text-[#8ea2c7]'
+                      cycle.phase === 'running' ? 'text-[#22c997]' : 'text-[#4da3ff]'
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
                         cycle.phase === 'running'
                           ? 'bg-[#22c997] animate-pulse'
-                          : 'bg-slate-400'
+                          : 'bg-[#4da3ff]'
                       }`}
                     />
                     Premium Strategy ·{' '}
@@ -1200,7 +1249,7 @@ export function Dashboard({
                   <span className="font-mono font-bold text-white tabular-nums">
                     {formatCountdown(cycle.remainingMs)}
                   </span>
-                </div>
+                </button>
               ) : (
                 <p className="mt-3.5 text-[13px] text-[#8ea2c7]">
                   {walletState.copyBalance > 0
@@ -1510,7 +1559,7 @@ export function Dashboard({
                   </button>
                   <button
                     type="button"
-                    onClick={openTransferDialog}
+                    onClick={() => openTransferDialog()}
                     className="w-full py-3 px-4 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-white font-semibold flex items-center justify-between"
                   >
                     <span className="inline-flex items-center gap-2.5">
@@ -1791,13 +1840,73 @@ export function Dashboard({
                       Make another withdrawal
                     </button>
                   </div>
+                ) : walletState.walletBalance <= 0 ? (
+                  <div className="py-2 space-y-4">
+                    <div className="rounded-xl bg-[#0a1533] border border-amber-400/35 p-4 space-y-2.5 text-center">
+                      <span className="w-11 h-11 rounded-full bg-amber-400/15 text-amber-400 inline-flex items-center justify-center mx-auto">
+                        <ArrowDownUp className="w-5 h-5" />
+                      </span>
+                      <div className="text-[15.5px] font-extrabold text-white">
+                        {walletState.copyBalance > 0
+                          ? 'Transfer to Main Wallet first'
+                          : 'No funds in Main Wallet'}
+                      </div>
+                      <p className="text-[13px] leading-[1.55] text-[#9eb2d4]">
+                        {walletState.copyBalance > 0
+                          ? `Your balance (${formattedCopy}) is currently in Copy Trading (CT-930774). Withdrawals are only allowed from your Main Wallet — please transfer your funds first.`
+                          : `Your Main Wallet balance is ${formattedWallet}. Deposit or transfer funds into your Main Wallet before withdrawing.`}
+                      </p>
+                    </div>
+
+                    {walletState.copyBalance > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openTransferDialog('copy-to-wallet')}
+                        className="w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[14px] font-semibold transition-colors shadow-[0_8px_20px_rgba(29,109,255,0.28)]"
+                      >
+                        Transfer to Main Wallet
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={openDepositDialog}
+                        className="w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[14px] font-semibold transition-colors"
+                      >
+                        Deposit funds
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDialog(null)}
+                      className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-[13.5px] font-semibold transition-colors"
+                    >
+                      Close
+                    </button>
+                  </div>
                 ) : (
                   <form onSubmit={handleSubmitWithdraw} className="space-y-4">
-                    <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] px-3.5 py-2.5 flex items-center justify-between text-[12.5px]">
-                      <span className="text-[#8ea2c7]">Available (Wallet)</span>
-                      <span className="font-bold tabular-nums text-white">
-                        {formattedWallet}
-                      </span>
+                    <div className="rounded-xl bg-[#0a1533] border border-[#1b2e5b] px-3.5 py-2.5 space-y-1.5 text-[12.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#8ea2c7]">Available (Main Wallet)</span>
+                        <span className="font-bold tabular-nums text-white">
+                          {formattedWallet}
+                        </span>
+                      </div>
+                      {walletState.copyBalance > 0 && (
+                        <div className="pt-1.5 border-t border-[#1b2e5b] flex items-center justify-between gap-2 text-[11.5px]">
+                          <span className="text-[#8ea2c7]">
+                            In Copy Trading: <strong className="text-slate-200 tabular-nums">{formattedCopy}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openTransferDialog('copy-to-wallet')}
+                            className="font-semibold text-[#4da3ff] hover:underline shrink-0"
+                          >
+                            Transfer first
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div>

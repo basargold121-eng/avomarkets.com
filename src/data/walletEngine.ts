@@ -335,26 +335,72 @@ export function formatCountdown(ms: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function loadWalletState(): StoredWalletState {
-  const fallback: StoredWalletState = {
-    walletBalance: INITIAL_WALLET_BALANCE,
-    copyBalance: 0,
-    transfers: [],
-    deposits: [],
-    withdrawals: [],
-    copySubscription: DEFAULT_SUBSCRIPTION,
-  };
+export function getWalletStorageKey(userId?: string): string {
+  if (!userId || userId === 'admin-primary') return WALLET_STORAGE_KEY;
+  const safeId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `${WALLET_STORAGE_KEY}_${safeId}`;
+}
+
+export const PRIMARY_INITIAL_WALLET_STATE: StoredWalletState = {
+  walletBalance: 0,
+  copyBalance: 101,
+  transfers: [
+    {
+      id: 'TRF-INIT-100',
+      direction: 'wallet-to-copy',
+      amount: 100,
+      createdAt: '2026-12-28T10:00:00.000Z',
+    },
+  ],
+  deposits: [],
+  withdrawals: [],
+  copySubscription: {
+    active: true,
+    strategyName: 'Premium Strategy',
+    startedAt: '2026-12-28T10:05:00.000Z',
+    lastSettledCycleKey: '2026-12-28',
+    totalProfitEarned: 1,
+    history: [
+      {
+        id: 'PRF-2026-12-28',
+        cycleDate: '2026-12-28',
+        dayLabel: 'Mon',
+        ratePct: 1.0,
+        baseBalance: 100,
+        profit: 1,
+        newBalance: 101,
+        createdAt: '2026-12-28T16:00:00.000Z',
+      },
+    ],
+  },
+};
+
+export function loadWalletState(
+  storageKey: string = WALLET_STORAGE_KEY,
+  defaultWalletBalance: number = INITIAL_WALLET_BALANCE,
+  primarySeedState?: StoredWalletState
+): StoredWalletState {
+  const fallback: StoredWalletState = primarySeedState
+    ? structuredClone(primarySeedState)
+    : {
+        walletBalance: defaultWalletBalance,
+        copyBalance: 0,
+        transfers: [],
+        deposits: [],
+        withdrawals: [],
+        copySubscription: DEFAULT_SUBSCRIPTION,
+      };
 
   try {
-    const raw = window.localStorage.getItem(WALLET_STORAGE_KEY);
-    if (!raw) return fallback;
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return settlePendingCopyProfits(fallback).state;
     const parsed = JSON.parse(raw) as Partial<StoredWalletState>;
     const w =
       typeof parsed.walletBalance === 'number' &&
       Number.isFinite(parsed.walletBalance) &&
       parsed.walletBalance >= 0
         ? parsed.walletBalance
-        : INITIAL_WALLET_BALANCE;
+        : defaultWalletBalance;
     const c =
       typeof parsed.copyBalance === 'number' &&
       Number.isFinite(parsed.copyBalance) &&
@@ -478,6 +524,22 @@ export function loadWalletState(): StoredWalletState {
       withdrawals: wd,
       copySubscription,
     };
+
+    if (primarySeedState) {
+      const totalSaved = roundMoney(w + c);
+      const isUntouchedBlank =
+        w === INITIAL_WALLET_BALANCE &&
+        c === 0 &&
+        t.length === 0 &&
+        d.length === 0 &&
+        wd.length === 0 &&
+        copySubscription.history.length === 0;
+      const isMissingPrincipal =
+        totalSaved <= 1 && d.length === 0 && wd.length === 0;
+      if (isUntouchedBlank || isMissingPrincipal) {
+        return settlePendingCopyProfits(structuredClone(primarySeedState)).state;
+      }
+    }
 
     return settlePendingCopyProfits(loaded).state;
   } catch {

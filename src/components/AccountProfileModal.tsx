@@ -11,12 +11,11 @@ export function AccountProfileModal({ open, onClose }: AccountProfileModalProps)
 
   if (!open || !user) return null;
 
-  const initials = user.fullName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() || '')
-    .join('');
+  const nameParts = user.fullName.trim().split(/\s+/).filter(Boolean);
+  const initials =
+    nameParts.length >= 2
+      ? `${nameParts[0][0] || ''}${nameParts[1][0] || ''}`.toUpperCase()
+      : user.fullName.trim().slice(0, 2).toUpperCase();
 
   const handleLogout = async () => {
     await logout();

@@ -49,6 +49,7 @@ function AppShell() {
     return (
       <>
         <Dashboard
+          key={user.id}
           language={language}
           onChangeLanguage={setLanguage}
           onOpenProfile={() => setProfileOpen(true)}

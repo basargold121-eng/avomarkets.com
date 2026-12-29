@@ -7,7 +7,9 @@ interface VercelRes extends ServerResponse {
 }
 
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
+const DEFAULT_USER2_EMAIL = 'asididk76@gmail.com';
 const ADMIN_ID = 'admin-primary';
+const USER2_ID = 'member-secondary';
 const COOKIE_NAME = 'avo_session';
 const FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -31,10 +33,12 @@ function normalizeEnvValue(val: string | undefined): string {
 function getSessionSecret(): string {
   const explicit = normalizeEnvValue(process.env.SESSION_SECRET);
   if (explicit) return explicit;
-  const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
-  if (envPassword) {
+  const seed =
+    normalizeEnvValue(process.env.ADMIN_PASSWORD) ||
+    normalizeEnvValue(process.env.USER2_PASSWORD);
+  if (seed) {
     return crypto
-      .createHmac('sha256', envPassword)
+      .createHmac('sha256', seed)
       .update('avo-markets-session-key-v1')
       .digest('hex');
   }
@@ -100,16 +104,29 @@ export default function handler(req: IncomingMessage, res: VercelRes): void {
   const bearerToken = header && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
   const token = bearerToken || getCookieToken(req);
   const payload = token ? verifyToken(token) : null;
-  if (!payload || payload.sub !== ADMIN_ID) {
+  const accounts: Record<string, { id: string; fullName: string; email: string }> = {
+    [ADMIN_ID]: {
+      id: ADMIN_ID,
+      fullName: 'ABUBAKKAR',
+      email: (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase(),
+    },
+    [USER2_ID]: {
+      id: USER2_ID,
+      fullName: 'ASIDIDK',
+      email: (normalizeEnvValue(process.env.USER2_EMAIL) || DEFAULT_USER2_EMAIL).toLowerCase(),
+    },
+  };
+
+  const matched = payload ? accounts[payload.sub] : undefined;
+  if (!matched) {
     sendJson(res, 401, { error: 'Session expired or invalid. Please log in again.' });
     return;
   }
-  const envEmail = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
   sendJson(res, 200, {
     user: {
-      id: ADMIN_ID,
-      fullName: 'ABUBAKKAR',
-      email: envEmail,
+      id: matched.id,
+      fullName: matched.fullName,
+      email: matched.email,
       accountType: 'raw',
       mode: 'live',
       country: 'Bangladesh',

@@ -11,7 +11,9 @@ interface VercelRes extends ServerResponse {
 }
 
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
+const DEFAULT_USER2_EMAIL = 'asididk76@gmail.com';
 const ADMIN_ID = 'admin-primary';
+const USER2_ID = 'member-secondary';
 const COOKIE_NAME = 'avo_session';
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
@@ -40,10 +42,12 @@ function normalizeEnvValue(val: string | undefined): string {
 function getSessionSecret(): string {
   const explicit = normalizeEnvValue(process.env.SESSION_SECRET);
   if (explicit) return explicit;
-  const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
-  if (envPassword) {
+  const seed =
+    normalizeEnvValue(process.env.ADMIN_PASSWORD) ||
+    normalizeEnvValue(process.env.USER2_PASSWORD);
+  if (seed) {
     return crypto
-      .createHmac('sha256', envPassword)
+      .createHmac('sha256', seed)
       .update('avo-markets-session-key-v1')
       .digest('hex');
   }
@@ -163,33 +167,58 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
       return;
     }
 
-    const envEmail = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
-    const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
+    const accounts = [
+      {
+        id: ADMIN_ID,
+        fullName: 'ABUBAKKAR',
+        email: (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase(),
+        password: normalizeEnvValue(process.env.ADMIN_PASSWORD),
+        envKey: 'ADMIN_PASSWORD',
+      },
+      {
+        id: USER2_ID,
+        fullName: 'ASIDIDK',
+        email: (normalizeEnvValue(process.env.USER2_EMAIL) || DEFAULT_USER2_EMAIL).toLowerCase(),
+        password: normalizeEnvValue(process.env.USER2_PASSWORD),
+        envKey: 'USER2_PASSWORD',
+      },
+    ];
 
-    if (!envPassword) {
+    const anyConfigured = accounts.some((acc) => Boolean(acc.password));
+    if (!anyConfigured) {
       sendJson(res, 503, {
         error: 'Login is locked until ADMIN_PASSWORD is set in Vercel Environment Variables.',
       });
       return;
     }
 
-    const emailOk = safeStringEqual(email, envEmail);
-    const passwordOk = safeStringEqual(password, envPassword);
+    const matchedAccount = accounts.find((acc) => safeStringEqual(email, acc.email));
+    if (!matchedAccount) {
+      sendJson(res, 401, { error: 'Invalid email or password.' });
+      return;
+    }
 
-    if (!emailOk || !passwordOk) {
+    if (!matchedAccount.password) {
+      sendJson(res, 503, {
+        error: `This account is not configured yet. Please set ${matchedAccount.envKey} in Vercel Environment Variables.`,
+      });
+      return;
+    }
+
+    if (!safeStringEqual(password, matchedAccount.password)) {
       sendJson(res, 401, { error: 'Invalid email or password.' });
       return;
     }
 
     loginAttempts.delete(rateKey);
-    const token = signToken(ADMIN_ID);
+    const token = signToken(matchedAccount.id);
     setSessionCookie(res, token);
     sendJson(res, 200, {
       token,
       user: {
-        id: ADMIN_ID,
-        fullName: 'ABUBAKKAR',
-        email: envEmail,
+        id: matchedAccount.id,
+        fullName: matchedAccount.fullName,
+        email: matchedAccount.email,
         accountType: 'raw',
         mode: 'live',
         country: 'Bangladesh',

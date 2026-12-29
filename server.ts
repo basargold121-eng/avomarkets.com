@@ -24,17 +24,21 @@ function normalizeEnvValue(val: string | undefined): string {
   return val.trim().replace(/^["']|["']$/g, '').trim();
 }
 
-// Single authorized login email; password MUST be supplied via server secret ADMIN_PASSWORD.
+// Authorized login emails; passwords MUST be supplied via server secrets ADMIN_PASSWORD and USER2_PASSWORD.
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
+const DEFAULT_USER2_EMAIL = 'asididk76@gmail.com';
 const ALLOWED_ADMIN_EMAIL = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
+const ALLOWED_USER2_EMAIL = (normalizeEnvValue(process.env.USER2_EMAIL) || DEFAULT_USER2_EMAIL).toLowerCase();
 
 function getSessionSecret(): string {
   const explicit = normalizeEnvValue(process.env.SESSION_SECRET);
   if (explicit) return explicit;
-  const envPassword = normalizeEnvValue(process.env.ADMIN_PASSWORD);
-  if (envPassword) {
+  const seed =
+    normalizeEnvValue(process.env.ADMIN_PASSWORD) ||
+    normalizeEnvValue(process.env.USER2_PASSWORD);
+  if (seed) {
     return crypto
-      .createHmac('sha256', envPassword)
+      .createHmac('sha256', seed)
       .update('avo-markets-session-key-v1')
       .digest('hex');
   }
@@ -95,24 +99,49 @@ interface TokenPayload {
 
 interface AuthedRequest extends Request {
   authJti?: string;
+  authUserId?: string;
 }
 
 const ADMIN_ID = 'admin-primary';
+const USER2_ID = 'member-secondary';
 const SERVER_BOOT_TIME = new Date().toISOString();
 const revokedTokens = new Set<string>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function getEnvAdminPassword(): string {
-  return normalizeEnvValue(process.env.ADMIN_PASSWORD);
+interface AccountConfig {
+  id: string;
+  fullName: string;
+  email: string;
+  password: string;
+  envKey: string;
 }
 
-function buildPublicAdmin(): PublicUser {
+function getAuthorizedAccounts(): AccountConfig[] {
+  return [
+    {
+      id: ADMIN_ID,
+      fullName: 'ABUBAKKAR',
+      email: ALLOWED_ADMIN_EMAIL,
+      password: normalizeEnvValue(process.env.ADMIN_PASSWORD),
+      envKey: 'ADMIN_PASSWORD',
+    },
+    {
+      id: USER2_ID,
+      fullName: 'ASIDIDK',
+      email: ALLOWED_USER2_EMAIL,
+      password: normalizeEnvValue(process.env.USER2_PASSWORD),
+      envKey: 'USER2_PASSWORD',
+    },
+  ];
+}
+
+function buildPublicUser(account: AccountConfig): PublicUser {
   return {
-    id: ADMIN_ID,
-    fullName: 'ABUBAKKAR',
-    email: ALLOWED_ADMIN_EMAIL,
+    id: account.id,
+    fullName: account.fullName,
+    email: account.email,
     accountType: 'raw',
     mode: 'live',
     country: 'Bangladesh',
@@ -213,11 +242,15 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     return;
   }
   const payload = verifyToken(token);
-  if (!payload || payload.sub !== ADMIN_ID) {
+  const validAccount = payload
+    ? getAuthorizedAccounts().find((acc) => acc.id === payload.sub)
+    : undefined;
+  if (!payload || !validAccount) {
     res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
     return;
   }
   req.authJti = payload.jti;
+  req.authUserId = validAccount.id;
   next();
 }
 
@@ -228,7 +261,7 @@ app.use(express.json({ limit: '16kb' }));
 
 app.get('/api/auth/status', (_req: Request, res: Response) => {
   res.json({
-    configured: Boolean(getEnvAdminPassword()),
+    configured: getAuthorizedAccounts().some((acc) => Boolean(acc.password)),
   });
 });
 
@@ -237,7 +270,7 @@ app.post('/api/auth/register', (_req: Request, res: Response) => {
   res.status(403).json({ error: 'your upline missing' });
 });
 
-// Login is strictly locked to ADMIN_EMAIL (default noobyt84381@gmail.com) and process.env.ADMIN_PASSWORD.
+// Login is strictly locked to authorized accounts whose passwords are supplied via server secrets.
 app.post('/api/auth/login', (req: Request, res: Response) => {
   try {
     const body = req.body ?? {};
@@ -255,40 +288,55 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       return;
     }
 
-    const envPassword = getEnvAdminPassword();
-    if (!envPassword) {
+    const accounts = getAuthorizedAccounts();
+    if (!accounts.some((acc) => Boolean(acc.password))) {
       res.status(503).json({
         error: 'Login is locked until ADMIN_PASSWORD is set in Settings → Secrets.',
       });
       return;
     }
 
-    const emailOk = safeStringEqual(email, ALLOWED_ADMIN_EMAIL);
-    const passwordOk = safeStringEqual(password, envPassword);
+    const matchedAccount = accounts.find((acc) => safeStringEqual(email, acc.email));
+    if (!matchedAccount) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
 
-    if (!emailOk || !passwordOk) {
+    if (!matchedAccount.password) {
+      res.status(503).json({
+        error: `This account is not configured yet. Please set ${matchedAccount.envKey} in Settings → Secrets.`,
+      });
+      return;
+    }
+
+    if (!safeStringEqual(password, matchedAccount.password)) {
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
 
     loginAttempts.delete(rateKey);
-    const token = signToken(ADMIN_ID);
+    const token = signToken(matchedAccount.id);
     res.setHeader(
       'Set-Cookie',
       `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${SESSION_TTL_SECONDS}`
     );
     res.json({
       token,
-      user: buildPublicAdmin(),
+      user: buildPublicUser(matchedAccount),
     });
   } catch {
     res.status(500).json({ error: 'Unable to log in right now. Please try again.' });
   }
 });
 
-app.get('/api/auth/me', requireAuth, (_req: AuthedRequest, res: Response) => {
+app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ user: buildPublicAdmin() });
+  const account = getAuthorizedAccounts().find((acc) => acc.id === req.authUserId);
+  if (!account) {
+    res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
+    return;
+  }
+  res.json({ user: buildPublicUser(account) });
 });
 
 app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {

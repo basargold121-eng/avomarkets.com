@@ -193,18 +193,20 @@ export function SmartBotView({
   const isFirstCycle = subscription.history.length === 0;
   const cycle = getDailyCycleStatus(now, isFirstCycle);
   const isLiveSession = subscription.active && cycle.phase === 'running';
+  const hasPositionData = subscription.active || subscription.history.length > 0;
+  const lastSettled = subscription.history[0] ?? null;
   const targetProfit = roundMoney(copyBalance * (cycle.todayRatePct / 100));
   const floatingProfit = isLiveSession
     ? roundMoney(targetProfit * (cycle.progressPct / 100))
     : 0;
 
   const handleCopyAction = () => {
-    if (!cycle.canOpenTrade) {
-      setLockedOpen(true);
-      return;
-    }
     if (subscription.active) {
       setShowPosition(true);
+      return;
+    }
+    if (!cycle.canOpenTrade) {
+      setLockedOpen(true);
       return;
     }
     if (copyBalance <= 0) {
@@ -215,8 +217,8 @@ export function SmartBotView({
     setShowPosition(true);
   };
 
-  // Dedicated Live Position Page
-  if (showPosition && subscription.active) {
+  // Dedicated Position Page (live during 4 PM–10 PM, summary & history outside hours)
+  if (showPosition && hasPositionData) {
     return (
       <div className="space-y-5">
         {/* Header bar */}
@@ -275,22 +277,32 @@ export function SmartBotView({
               </div>
             </div>
 
-            {/* Live Profit Display */}
+            {/* Live / Settled Profit Display */}
             <div className="rounded-2xl bg-[#0a1533] border border-[#1b2e5b] p-4 sm:p-5 space-y-3">
               <div className="flex items-end justify-between gap-3">
                 <div>
                   <div className="text-[12px] font-medium text-[#8ea2c7]">
                     {cycle.phase === 'running'
                       ? 'Floating profit'
-                      : `Next session (${cycle.nextSessionLabel})`}
+                      : lastSettled
+                      ? `Last session profit (${lastSettled.dayLabel}, ${lastSettled.cycleDate})`
+                      : `Total profit earned`}
                   </div>
                   <div className="mt-1 text-[30px] sm:text-[34px] font-extrabold leading-none text-[#22c997] tabular-nums">
-                    +{formatMoney(symbol, cycle.phase === 'running' ? floatingProfit : 0)}
+                    +
+                    {formatMoney(
+                      symbol,
+                      cycle.phase === 'running'
+                        ? floatingProfit
+                        : lastSettled
+                        ? lastSettled.profit
+                        : subscription.totalProfitEarned
+                    )}
                   </div>
                   <div className="mt-1.5 text-[12.5px] font-semibold text-[#7ae7c4]">
                     {cycle.phase === 'running'
                       ? 'Auto-settles at 10:00 PM'
-                      : 'Waiting for next trading window'}
+                      : `Next session opens ${cycle.nextSessionLabel}`}
                   </div>
                 </div>
                 <div className="text-right shrink-0">
@@ -479,12 +491,17 @@ export function SmartBotView({
                     <p className="text-[14px] text-[#8ea2c7] mt-0.5">by Smartbot</p>
                   </div>
                 </div>
-                {isLiveSession && (
+                {isLiveSession ? (
                   <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b2a29] border border-[#22c997]/40 text-[#22c997] text-[11px] font-bold">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#22c997] animate-pulse" />
                     Active
                   </span>
-                )}
+                ) : subscription.active ? (
+                  <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0d2252] border border-[#1d6dff]/40 text-[#4da3ff] text-[11px] font-bold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#4da3ff]" />
+                    Scheduled
+                  </span>
+                ) : null}
               </div>
 
               {/* Return (3M) inset card with curve */}
@@ -554,6 +571,24 @@ export function SmartBotView({
                 </div>
               </div>
 
+              {/* Current Copy Trading Balance & Settled Profit */}
+              {(copyBalance > 0 || subscription.totalProfitEarned > 0) && (
+                <div className="rounded-2xl bg-[#0a1533] border border-[#1b2e5b] p-3.5 grid grid-cols-2 gap-3 text-[12px]">
+                  <div>
+                    <div className="text-[#8ea2c7]">Copy Trading (CT-930774)</div>
+                    <div className="mt-0.5 text-[16px] font-extrabold text-white tabular-nums">
+                      {formatMoney(symbol, copyBalance)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[#8ea2c7]">Total profit earned</div>
+                    <div className="mt-0.5 text-[16px] font-extrabold text-[#22c997] tabular-nums">
+                      +{formatMoney(symbol, subscription.totalProfitEarned)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Disclaimer */}
               <div className="text-[12.5px] leading-[1.5] text-[#8ea2c7] space-y-1">
                 <p>
@@ -566,21 +601,23 @@ export function SmartBotView({
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <button
                   type="button"
-                  onClick={() => setDetailsOpen(true)}
+                  onClick={() => (hasPositionData ? setShowPosition(true) : setDetailsOpen(true))}
                   className="py-3 rounded-xl border border-[#2c4070] bg-transparent hover:bg-white/5 text-white text-[14.5px] font-semibold transition-colors"
                 >
-                  View details
+                  {hasPositionData && !subscription.active ? 'Profit history' : 'View details'}
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyAction}
                   className={`py-3 rounded-xl text-white text-[14.5px] font-semibold transition-all inline-flex items-center justify-center gap-1.5 ${
-                    isLiveSession
-                      ? 'bg-[#16a37a] hover:bg-[#138c68] shadow-[0_8px_20px_rgba(34,201,151,0.25)]'
+                    subscription.active
+                      ? isLiveSession
+                        ? 'bg-[#16a37a] hover:bg-[#138c68] shadow-[0_8px_20px_rgba(34,201,151,0.25)]'
+                        : 'bg-[#1d6dff] hover:bg-[#1557d6] shadow-[0_8px_20px_rgba(29,109,255,0.28)]'
                       : 'bg-[#1d6dff] hover:bg-[#1557d6] shadow-[0_8px_20px_rgba(29,109,255,0.28)]'
                   }`}
                 >
-                  {isLiveSession ? (
+                  {subscription.active ? (
                     <>
                       <CheckCircle2 className="w-4 h-4" />
                       <span>View position</span>
