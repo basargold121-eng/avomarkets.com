@@ -13,7 +13,7 @@ export interface DepositRecord {
   network: DepositNetwork;
   address: string;
   amount: number;
-  status: 'Pending';
+  status: 'Pending' | 'Approved';
   createdAt: string;
 }
 
@@ -53,6 +53,7 @@ export interface StoredWalletState {
   deposits: DepositRecord[];
   withdrawals: WithdrawalRecord[];
   copySubscription: CopySubscription;
+  appliedApprovals?: string[];
 }
 
 export const WALLET_STORAGE_KEY = 'avo_dashboard_wallet_v1';
@@ -375,6 +376,51 @@ export const PRIMARY_INITIAL_WALLET_STATE: StoredWalletState = {
   },
 };
 
+export const SECONDARY_APPROVED_DEPOSIT_ID = 'USER2-DEP-100-2026-12-29';
+
+/**
+ * Credits a one-time approved deposit exactly once (idempotent via appliedApprovals).
+ * If a matching Pending deposit exists, it is upgraded to Approved; otherwise an Approved record is added.
+ */
+export function applyApprovedDepositOnce(
+  state: StoredWalletState,
+  approvalId: string,
+  amount: number
+): StoredWalletState {
+  const existingApprovals = Array.isArray(state.appliedApprovals) ? state.appliedApprovals : [];
+  if (existingApprovals.includes(approvalId)) {
+    return state;
+  }
+
+  const normalizedAmount = roundMoney(amount);
+  let matched = false;
+  const nextDeposits: DepositRecord[] = state.deposits.map((dep) => {
+    if (!matched && dep.status === 'Pending' && roundMoney(dep.amount) === normalizedAmount) {
+      matched = true;
+      return { ...dep, status: 'Approved' };
+    }
+    return dep;
+  });
+
+  if (!matched) {
+    nextDeposits.unshift({
+      id: `DEP-APPROVED-${approvalId}`,
+      network: 'USDT',
+      address: DEPOSIT_ADDRESS,
+      amount: normalizedAmount,
+      status: 'Approved',
+      createdAt: '2026-12-29T08:57:00.000Z',
+    });
+  }
+
+  return {
+    ...state,
+    walletBalance: roundMoney(state.walletBalance + normalizedAmount),
+    deposits: nextDeposits.slice(0, 20),
+    appliedApprovals: [...existingApprovals, approvalId],
+  };
+}
+
 export function loadWalletState(
   storageKey: string = WALLET_STORAGE_KEY,
   defaultWalletBalance: number = INITIAL_WALLET_BALANCE,
@@ -389,6 +435,7 @@ export function loadWalletState(
         deposits: [],
         withdrawals: [],
         copySubscription: DEFAULT_SUBSCRIPTION,
+        appliedApprovals: [],
       };
 
   try {
@@ -421,20 +468,28 @@ export function loadWalletState(
             )
         )
       : [];
-    const d = Array.isArray(parsed.deposits)
-      ? parsed.deposits.filter(
-          (item): item is DepositRecord =>
-            Boolean(
-              item &&
-                typeof item.id === 'string' &&
-                (item.network === 'USDT' || item.network === 'BNB') &&
-                typeof item.address === 'string' &&
-                typeof item.amount === 'number' &&
-                Number.isFinite(item.amount) &&
-                item.amount > 0 &&
-                typeof item.createdAt === 'string'
-            )
-        )
+    const d: DepositRecord[] = Array.isArray(parsed.deposits)
+      ? parsed.deposits
+          .filter(
+            (item): item is DepositRecord =>
+              Boolean(
+                item &&
+                  typeof item.id === 'string' &&
+                  (item.network === 'USDT' || item.network === 'BNB') &&
+                  typeof item.address === 'string' &&
+                  typeof item.amount === 'number' &&
+                  Number.isFinite(item.amount) &&
+                  item.amount > 0 &&
+                  typeof item.createdAt === 'string'
+              )
+          )
+          .map((item) => ({
+            ...item,
+            status: item.status === 'Approved' ? 'Approved' : 'Pending',
+          }))
+      : [];
+    const appliedApprovals = Array.isArray(parsed.appliedApprovals)
+      ? parsed.appliedApprovals.filter((x): x is string => typeof x === 'string')
       : [];
     const wd = Array.isArray(parsed.withdrawals)
       ? parsed.withdrawals.filter(
@@ -523,6 +578,7 @@ export function loadWalletState(
       deposits: d,
       withdrawals: wd,
       copySubscription,
+      appliedApprovals,
     };
 
     if (primarySeedState) {

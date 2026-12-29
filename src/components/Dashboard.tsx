@@ -31,6 +31,8 @@ import {
   DEPOSIT_ADDRESS,
   INITIAL_WALLET_BALANCE,
   PRIMARY_INITIAL_WALLET_STATE,
+  SECONDARY_APPROVED_DEPOSIT_ID,
+  applyApprovedDepositOnce,
   formatCountdown,
   formatMoney,
   getDailyCycleStatus,
@@ -168,13 +170,17 @@ export function Dashboard({
   const isPrimaryAccount = !user?.id || user.id === 'admin-primary';
   const walletStorageKey = getWalletStorageKey(user?.id);
   const defaultWalletBalance = isPrimaryAccount ? INITIAL_WALLET_BALANCE : 0;
-  const [walletState, setWalletState] = useState<StoredWalletState>(() =>
-    loadWalletState(
+  const [walletState, setWalletState] = useState<StoredWalletState>(() => {
+    const loaded = loadWalletState(
       walletStorageKey,
       defaultWalletBalance,
       isPrimaryAccount ? PRIMARY_INITIAL_WALLET_STATE : undefined
-    )
-  );
+    );
+    if (user?.id === 'member-secondary') {
+      return applyApprovedDepositOnce(loaded, SECONDARY_APPROVED_DEPOSIT_ID, 100);
+    }
+    return loaded;
+  });
   const [greeting, setGreeting] = useState<string>(() => getGreetingByTime());
   const [now, setNow] = useState(() => new Date());
 
@@ -538,6 +544,7 @@ export function Dashboard({
       createdAt: d.createdAt,
       network: d.network,
       address: d.address,
+      status: d.status,
     })),
     ...walletState.withdrawals.map((w) => ({
       kind: 'withdrawal' as const,
@@ -1348,8 +1355,12 @@ export function Dashboard({
                             <div className="text-[13.5px] font-bold tabular-nums text-white">
                               {formatMoney(symbol, item.amount)}
                             </div>
-                            <div className="text-[11px] font-semibold text-amber-400">
-                              Pending
+                            <div
+                              className={`text-[11px] font-semibold ${
+                                item.status === 'Approved' ? 'text-[#22c997]' : 'text-amber-400'
+                              }`}
+                            >
+                              {item.status === 'Approved' ? 'Approved' : 'Pending'}
                             </div>
                           </div>
                         </div>
