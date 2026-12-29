@@ -113,10 +113,15 @@ export function isTradingWeekday(date: Date): boolean {
   return day >= 1 && day <= 5; // Mon-Fri only (Sat=6 & Sun=0 excluded)
 }
 
+const DATE_RATE_OVERRIDES: Record<string, number> = {
+  '2026-12-29': 0.7,
+};
+
 /**
  * Deterministic daily profit percentage (%) for a given trading date.
- * - First completed cycle for a new subscriber always uses exactly 1.00% ($100 -> $101).
- * - Subsequent Mon-Fri days follow rotating weekly patterns (~3% to ~5%/week, ~20% to ~27%/month compounded).
+ * - Explicit date overrides apply to all accounts for that trading date.
+ * - First completed cycle for a new subscriber otherwise uses 1.00% ($100 -> $101).
+ * - Subsequent Mon-Fri days follow rotating weekly patterns.
  * - Weekends return 0.
  */
 export function getDailyRatePct(dateKey: string, isFirstCycle = false): number {
@@ -124,6 +129,9 @@ export function getDailyRatePct(dateKey: string, isFirstCycle = false): number {
   const dt = new Date(y, m - 1, d);
   const dow = dt.getDay(); // 0=Sun..6=Sat
   if (dow === 0 || dow === 6) return 0;
+  if (Object.prototype.hasOwnProperty.call(DATE_RATE_OVERRIDES, dateKey)) {
+    return DATE_RATE_OVERRIDES[dateKey];
+  }
   if (isFirstCycle) return 1.0;
 
   // Deterministic week index from epoch Monday

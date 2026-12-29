@@ -48,6 +48,7 @@ import {
   type WithdrawalRecord,
 } from '../data/walletEngine';
 import { SmartBotView } from './SmartBotView';
+import { IbNetworkView } from './IbNetworkView';
 
 interface DashboardProps {
   language: string;
@@ -137,7 +138,7 @@ type ActionDialog =
   | null
   | { type: 'deposit' | 'withdraw' | 'transfer' | 'funds' | 'verification' | 'twofa' | 'privacy' | 'news'; newsId?: string };
 
-type ActiveTab = 'home' | 'copy';
+type ActiveTab = 'home' | 'copy' | 'ib';
 
 function getGreetingByTime(date: Date = new Date()): string {
   const hour = date.getHours();
@@ -299,6 +300,17 @@ export function Dashboard({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openIbTab = () => {
+    if (!isPrimaryAccount) {
+      setMenuOpen(false);
+      onTriggerOpenAccountError();
+      return;
+    }
+    setActiveTab('ib');
+    setMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const openHomeAndScroll = (sectionId?: string) => {
     setActiveTab('home');
     setMenuOpen(false);
@@ -363,6 +375,13 @@ export function Dashboard({
   };
 
   const handleStopSmartBotCopy = () => {
+    const currentCycle = getDailyCycleStatus(
+      new Date(),
+      walletState.copySubscription.history.length === 0
+    );
+    if (walletState.copySubscription.active && currentCycle.phase === 'running') {
+      return;
+    }
     setWalletState((prev) => ({
       ...prev,
       copySubscription: {
@@ -699,6 +718,15 @@ export function Dashboard({
               >
                 Copy Trading · SmartBot
               </button>
+              {isPrimaryAccount && (
+                <button
+                  type="button"
+                  onClick={openIbTab}
+                  className="px-3 py-2.5 rounded-xl hover:bg-white/5 text-left text-[#4da3ff]"
+                >
+                  IB Partner Network
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -736,6 +764,12 @@ export function Dashboard({
             onStartCopy={handleStartSmartBotCopy}
             onStopCopy={handleStopSmartBotCopy}
             onOpenTransfer={() => openTransferDialog()}
+          />
+        ) : activeTab === 'ib' && isPrimaryAccount ? (
+          <IbNetworkView
+            symbol={symbol}
+            uplineName={displayName}
+            uplineEmail={user?.email || 'noobyt84381@gmail.com'}
           />
         ) : (
           <>
@@ -1501,8 +1535,10 @@ export function Dashboard({
           </button>
           <button
             type="button"
-            onClick={onTriggerOpenAccountError}
-            className="flex flex-col items-center justify-center gap-1 py-1 text-[#8ea2c7] hover:text-white transition-colors"
+            onClick={openIbTab}
+            className={`flex flex-col items-center justify-center gap-1 py-1 transition-colors ${
+              activeTab === 'ib' ? 'text-[#4da3ff]' : 'text-[#8ea2c7] hover:text-white'
+            }`}
           >
             <Handshake className="w-5 h-5" />
             <span className="text-[10.5px] font-medium leading-none">IB</span>

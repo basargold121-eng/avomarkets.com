@@ -373,16 +373,23 @@ export function SmartBotView({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                onStopCopy();
-                setShowPosition(false);
-              }}
-              className="w-full py-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-[13.5px] font-semibold transition-colors"
-            >
-              Stop copying
-            </button>
+            {subscription.active && cycle.phase === 'running' ? (
+              <div className="w-full py-3 px-4 rounded-xl bg-[#0a1533] border border-[#24396b] text-[#9eb2d4] text-[12.5px] font-semibold flex items-center justify-center gap-2 text-center">
+                <Lock className="w-4 h-4 text-[#4da3ff] shrink-0" />
+                <span>Manual close locked · Auto-closes at 10:00 PM with profit</span>
+              </div>
+            ) : subscription.active ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onStopCopy();
+                  setShowPosition(false);
+                }}
+                className="w-full py-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 text-[13.5px] font-semibold transition-colors"
+              >
+                Stop copying
+              </button>
+            ) : null}
           </div>
         </section>
 
