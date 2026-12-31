@@ -54,6 +54,8 @@ import {
 } from '../data/walletEngine';
 import { SmartBotView } from './SmartBotView';
 import { IbNetworkView } from './IbNetworkView';
+import { InstallAppBanner, InstallGuideModal } from './InstallAppBanner';
+import type { PWAInstallState } from '../hooks/usePWAInstall';
 
 interface SyncTxPayload {
   id: string;
@@ -76,6 +78,7 @@ interface DashboardProps {
   onChangeLanguage: (code: string) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
+  pwaInstall: PWAInstallState;
   onOpenProfile: () => void;
   onTriggerOpenAccountError: () => void;
 }
@@ -176,11 +179,41 @@ export function Dashboard({
   onChangeLanguage,
   theme,
   onToggleTheme,
+  pwaInstall,
   onOpenProfile,
   onTriggerOpenAccountError,
 }: DashboardProps) {
   const isDay = theme === 'light';
   const { user, token, logout } = useAuth();
+  const [installDismissed, setInstallDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('avo_install_banner_dismissed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+
+  const handleDismissInstallBanner = () => {
+    setInstallDismissed(true);
+    try {
+      window.sessionStorage.setItem('avo_install_banner_dismissed_v1', '1');
+    } catch {
+      // Ignore storage errors in private mode.
+    }
+  };
+
+  const handleInstallAppClick = async () => {
+    setMenuOpen(false);
+    if (pwaInstall.isInstallable) {
+      const outcome = await pwaInstall.install();
+      if (outcome === 'unavailable') {
+        setInstallGuideOpen(true);
+      }
+      return;
+    }
+    setInstallGuideOpen(true);
+  };
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [currency, setCurrency] = useState<'EUR' | 'USD'>('USD');
   const [langOpen, setLangOpen] = useState(false);
@@ -1068,6 +1101,20 @@ export function Dashboard({
               >
                 Profile ({displayName})
               </button>
+              {!pwaInstall.isInstalled && (
+                <button
+                  type="button"
+                  onClick={() => void handleInstallAppClick()}
+                  className="px-3 py-2.5 rounded-xl hover:bg-white/5 text-left text-[#4da3ff] inline-flex items-center gap-2.5"
+                >
+                  <img
+                    src="/icons/icon-192.png"
+                    alt=""
+                    className="w-5 h-5 rounded-md object-cover border border-white/15"
+                  />
+                  <span>Install App</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1108,6 +1155,15 @@ export function Dashboard({
             <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-[-0.02em] text-white">
               {greeting}, {displayName}
             </h1>
+
+            {/* Post-login Install App Prompt (with AVO Markets Logo) */}
+            <InstallAppBanner
+              pwa={pwaInstall}
+              isDay={isDay}
+              dismissed={installDismissed}
+              onDismiss={handleDismissInstallBanner}
+              onInstallClick={() => void handleInstallAppClick()}
+            />
 
             {/* Total Value Card */}
             <section
@@ -2721,6 +2777,13 @@ export function Dashboard({
           </div>
         </div>
       )}
+
+      <InstallGuideModal
+        open={installGuideOpen}
+        isIOS={pwaInstall.isIOS}
+        isDay={isDay}
+        onClose={() => setInstallGuideOpen(false)}
+      />
     </div>
   );
 }

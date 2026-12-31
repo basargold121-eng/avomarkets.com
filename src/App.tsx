@@ -16,10 +16,12 @@ import { AuthProvider, useAuth } from './components/AuthContext';
 import { AuthModal } from './components/AuthModal';
 import { AccountProfileModal } from './components/AccountProfileModal';
 import { Dashboard } from './components/Dashboard';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import type { AccountType } from './data/marketsData';
 
 function AppShell() {
   const { user, loading } = useAuth();
+  const pwaInstall = usePWAInstall();
   const [language, setLanguage] = useState('EN');
   const [dashboardTheme, setDashboardTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -88,6 +90,7 @@ function AppShell() {
           onChangeLanguage={setLanguage}
           theme={dashboardTheme}
           onToggleTheme={toggleDashboardTheme}
+          pwaInstall={pwaInstall}
           onOpenProfile={() => setProfileOpen(true)}
           onTriggerOpenAccountError={() => openAccount('live', 'raw')}
         />

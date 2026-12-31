@@ -1,0 +1,21 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="avoGlowMask" cx="50%" cy="34%" r="65%">
+      <stop offset="0%" stop-color="#17357a" />
+      <stop offset="55%" stop-color="#0b193d" />
+      <stop offset="100%" stop-color="#060e26" />
+    </radialGradient>
+    <linearGradient id="avoAccentMask" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4da3ff" />
+      <stop offset="100%" stop-color="#1d6dff" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#avoGlowMask)" />
+  <g transform="translate(108 198) scale(2.642857)">
+    <path d="M2 24L13.5 2H23.5L35 24H25.5L23.2 19.2H13.8L11.5 24H2ZM16.2 13.5H20.8L18.5 8.4L16.2 13.5Z" fill="#FFFFFF" />
+    <path d="M36 2H46L54 17.5L62 2H72L59.5 24H48.5L36 2Z" fill="#FFFFFF" />
+    <path d="M84 2H98C105.2 2 110 6.2 110 13C110 19.8 105.2 24 98 24H84C76.8 24 72 19.8 72 13C72 6.2 76.8 2 84 2ZM85 8.2C82 8.2 80.5 10 80.5 13C80.5 16 82 17.8 85 17.8H97C100 17.8 101.5 16 101.5 13C101.5 10 100 8.2 97 8.2H85Z" fill="#FFFFFF" />
+  </g>
+  <rect x="150" y="280" width="212" height="4" rx="2" fill="url(#avoAccentMask)" />
+  <text x="256" y="318" text-anchor="middle" fill="#DCE8FF" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="700" letter-spacing="11">MARKETS</text>
+</svg>
