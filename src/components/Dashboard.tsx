@@ -32,6 +32,7 @@ import {
   INITIAL_WALLET_BALANCE,
   PRIMARY_INITIAL_WALLET_STATE,
   SECONDARY_APPROVED_DEPOSIT_ID,
+  THIRD_APPROVED_DEPOSIT_ID,
   THIRD_DEPOSIT_APPROVAL_CUTOFF_ISO,
   applyApprovedDepositOnce,
   approvePendingDepositsBeforeCutoff,
@@ -183,7 +184,16 @@ export function Dashboard({
       return applyApprovedDepositOnce(loaded, SECONDARY_APPROVED_DEPOSIT_ID, 100);
     }
     if (user?.id === 'member-third') {
-      return approvePendingDepositsBeforeCutoff(loaded, THIRD_DEPOSIT_APPROVAL_CUTOFF_ISO);
+      const approvedExisting = approvePendingDepositsBeforeCutoff(
+        loaded,
+        THIRD_DEPOSIT_APPROVAL_CUTOFF_ISO
+      );
+      return applyApprovedDepositOnce(
+        approvedExisting,
+        THIRD_APPROVED_DEPOSIT_ID,
+        200,
+        '2026-12-31T19:40:00.000Z'
+      );
     }
     return loaded;
   });

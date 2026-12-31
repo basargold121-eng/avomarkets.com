@@ -385,15 +385,18 @@ export const PRIMARY_INITIAL_WALLET_STATE: StoredWalletState = {
 };
 
 export const SECONDARY_APPROVED_DEPOSIT_ID = 'USER2-DEP-100-2026-12-29';
+export const THIRD_APPROVED_DEPOSIT_ID = 'USER3-DEP-200-2026-12-31';
 
 /**
  * Credits a one-time approved deposit exactly once (idempotent via appliedApprovals).
+ * If a matching Approved deposit already exists, it only records the approval ID (no double credit).
  * If a matching Pending deposit exists, it is upgraded to Approved; otherwise an Approved record is added.
  */
 export function applyApprovedDepositOnce(
   state: StoredWalletState,
   approvalId: string,
-  amount: number
+  amount: number,
+  createdAtIso: string = '2026-12-29T08:57:00.000Z'
 ): StoredWalletState {
   const existingApprovals = Array.isArray(state.appliedApprovals) ? state.appliedApprovals : [];
   if (existingApprovals.includes(approvalId)) {
@@ -401,6 +404,16 @@ export function applyApprovedDepositOnce(
   }
 
   const normalizedAmount = roundMoney(amount);
+  const alreadyApproved = state.deposits.some(
+    (dep) => dep.status === 'Approved' && roundMoney(dep.amount) === normalizedAmount
+  );
+  if (alreadyApproved) {
+    return {
+      ...state,
+      appliedApprovals: [...existingApprovals, approvalId],
+    };
+  }
+
   let matched = false;
   const nextDeposits: DepositRecord[] = state.deposits.map((dep) => {
     if (!matched && dep.status === 'Pending' && roundMoney(dep.amount) === normalizedAmount) {
@@ -417,7 +430,7 @@ export function applyApprovedDepositOnce(
       address: DEPOSIT_ADDRESS,
       amount: normalizedAmount,
       status: 'Approved',
-      createdAt: '2026-12-29T08:57:00.000Z',
+      createdAt: createdAtIso,
     });
   }
 
