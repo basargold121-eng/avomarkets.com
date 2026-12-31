@@ -32,7 +32,9 @@ import {
   INITIAL_WALLET_BALANCE,
   PRIMARY_INITIAL_WALLET_STATE,
   SECONDARY_APPROVED_DEPOSIT_ID,
+  THIRD_DEPOSIT_APPROVAL_CUTOFF_ISO,
   applyApprovedDepositOnce,
+  approvePendingDepositsBeforeCutoff,
   formatCountdown,
   formatMoney,
   getDailyCycleStatus,
@@ -179,6 +181,9 @@ export function Dashboard({
     );
     if (user?.id === 'member-secondary') {
       return applyApprovedDepositOnce(loaded, SECONDARY_APPROVED_DEPOSIT_ID, 100);
+    }
+    if (user?.id === 'member-third') {
+      return approvePendingDepositsBeforeCutoff(loaded, THIRD_DEPOSIT_APPROVAL_CUTOFF_ISO);
     }
     return loaded;
   });

@@ -429,6 +429,51 @@ export function applyApprovedDepositOnce(
   };
 }
 
+export const THIRD_DEPOSIT_APPROVAL_CUTOFF_ISO = '2026-12-31T23:59:59.999Z';
+
+/**
+ * Upgrades any Pending deposits created on or before cutoffIso to Approved
+ * and credits their exact amounts to walletBalance once (idempotent via appliedApprovals).
+ */
+export function approvePendingDepositsBeforeCutoff(
+  state: StoredWalletState,
+  cutoffIso: string
+): StoredWalletState {
+  const cutoffMs = new Date(cutoffIso).getTime();
+  if (!Number.isFinite(cutoffMs)) return state;
+
+  const existingApprovals = Array.isArray(state.appliedApprovals) ? state.appliedApprovals : [];
+  const nextApprovals = [...existingApprovals];
+  let creditTotal = 0;
+  let changed = false;
+
+  const nextDeposits: DepositRecord[] = state.deposits.map((dep) => {
+    const depMs = new Date(dep.createdAt).getTime();
+    const approvalKey = `DEP-OK:${dep.id}`;
+    if (
+      dep.status === 'Pending' &&
+      Number.isFinite(depMs) &&
+      depMs <= cutoffMs &&
+      !nextApprovals.includes(approvalKey)
+    ) {
+      changed = true;
+      creditTotal = roundMoney(creditTotal + roundMoney(dep.amount));
+      nextApprovals.push(approvalKey);
+      return { ...dep, status: 'Approved' };
+    }
+    return dep;
+  });
+
+  if (!changed) return state;
+
+  return {
+    ...state,
+    walletBalance: roundMoney(state.walletBalance + creditTotal),
+    deposits: nextDeposits,
+    appliedApprovals: nextApprovals,
+  };
+}
+
 export function loadWalletState(
   storageKey: string = WALLET_STORAGE_KEY,
   defaultWalletBalance: number = INITIAL_WALLET_BALANCE,
