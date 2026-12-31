@@ -41,54 +41,73 @@ export function InstallAppBanner({
   return (
     <section
       aria-label="Install AVO Markets app"
-      className={`rounded-[18px] border p-3.5 sm:p-4 flex items-center gap-3.5 transition-colors ${
+      className={`rounded-[18px] border p-3.5 sm:p-4 transition-colors ${
         isDay
           ? 'bg-white border-slate-200 shadow-[0_6px_20px_rgba(15,23,42,0.06)]'
           : 'bg-gradient-to-r from-[#112250] to-[#0d1a3d] border-[#274285] shadow-[0_10px_28px_rgba(2,7,22,0.35)]'
       }`}
     >
-      <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/15 bg-[#060e26] shadow-md">
-        <img
-          src="/icons/icon-192.png"
-          alt="AVO Markets"
-          className="w-full h-full object-cover"
-          width={48}
-          height={48}
-        />
-      </div>
-
-      <div className="min-w-0 flex-1">
+      <div className="flex items-start sm:items-center gap-3">
         <div
-          className={`text-[14px] sm:text-[15px] font-extrabold leading-tight truncate ${
-            isDay ? 'text-[#0a1224]' : 'text-white'
+          className={`w-12 h-12 rounded-xl overflow-hidden shrink-0 border bg-[#060e26] shadow-md ${
+            isDay ? 'border-slate-200' : 'border-white/15'
           }`}
         >
-          Install AVO Markets
+          <img
+            src="/icons/icon-192.png"
+            alt="AVO Markets"
+            className="w-full h-full object-cover"
+            width={48}
+            height={48}
+          />
         </div>
-        <p
-          className={`mt-0.5 text-[12px] sm:text-[12.5px] leading-snug ${
-            isDay ? 'text-slate-600' : 'text-[#9bb0d6]'
-          }`}
-        >
-          Add to your home screen for quick access.
-        </p>
-      </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={onInstallClick}
-          className="px-3.5 py-2 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] active:scale-[0.98] text-white text-[12.5px] font-bold inline-flex items-center gap-1.5 transition-all shadow-[0_6px_16px_rgba(29,109,255,0.32)] whitespace-nowrap"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Install App</span>
-        </button>
+        <div className="min-w-0 flex-1 pt-0.5 sm:pt-0">
+          <div
+            className={`text-[14.5px] sm:text-[15px] font-extrabold leading-tight ${
+              isDay ? 'text-[#0a1224]' : 'text-white'
+            }`}
+          >
+            Install AVO Markets
+          </div>
+          <p
+            className={`mt-0.5 text-[12px] sm:text-[12.5px] leading-snug ${
+              isDay ? 'text-slate-600' : 'text-[#9bb0d6]'
+            }`}
+          >
+            Add to your home screen for quick access.
+          </p>
+        </div>
+
+        <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onInstallClick}
+            className="px-4 py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] active:scale-[0.98] text-white text-[13px] font-bold inline-flex items-center gap-1.5 transition-all shadow-[0_6px_16px_rgba(29,109,255,0.32)] whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Install App</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss install banner"
+            className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors ${
+              isDay
+                ? 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                : 'text-[#8ea2c7] hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss install banner"
-          className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors ${
+          className={`sm:hidden w-8 h-8 -mr-1 -mt-0.5 rounded-lg inline-flex items-center justify-center shrink-0 transition-colors ${
             isDay
               ? 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
               : 'text-[#8ea2c7] hover:bg-white/10 hover:text-white'
@@ -97,6 +116,15 @@ export function InstallAppBanner({
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      <button
+        type="button"
+        onClick={onInstallClick}
+        className="sm:hidden mt-3 w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] active:scale-[0.99] text-white text-[13px] font-bold inline-flex items-center justify-center gap-2 transition-all shadow-[0_6px_16px_rgba(29,109,255,0.32)]"
+      >
+        <Download className="w-4 h-4" />
+        <span>Install App</span>
+      </button>
     </section>
   );
 }
@@ -134,7 +162,11 @@ export function InstallGuideModal({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/15 bg-[#060e26] shadow-md">
+            <div
+              className={`w-12 h-12 rounded-xl overflow-hidden shrink-0 border bg-[#060e26] shadow-md ${
+                isDay ? 'border-slate-200' : 'border-white/15'
+              }`}
+            >
               <img
                 src="/icons/icon-192.png"
                 alt="AVO Markets"
