@@ -53,6 +53,22 @@ import {
 import { SmartBotView } from './SmartBotView';
 import { IbNetworkView } from './IbNetworkView';
 
+interface SyncTxPayload {
+  id: string;
+  kind: 'deposit' | 'withdrawal' | 'transfer' | 'profit';
+  amount: number;
+  network?: string;
+  address?: string;
+  status?: string;
+  direction?: string;
+  cycleDate?: string;
+  dayLabel?: string;
+  ratePct?: number;
+  baseBalance?: number;
+  newBalance?: number;
+  createdAt: string;
+}
+
 interface DashboardProps {
   language: string;
   onChangeLanguage: (code: string) => void;
@@ -157,7 +173,7 @@ export function Dashboard({
   onOpenProfile,
   onTriggerOpenAccountError,
 }: DashboardProps) {
-  const { user, logout } = useAuth();
+  const { user, token, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [currency, setCurrency] = useState<'EUR' | 'USD'>('USD');
   const [langOpen, setLangOpen] = useState(false);
@@ -224,8 +240,201 @@ export function Dashboard({
   const bellRef = useRef<HTMLDivElement>(null);
   const newsRef = useRef<HTMLDivElement>(null);
   const transferLockRef = useRef(false);
+  const supabaseReadyRef = useRef(false);
+  const walletStateRef = useRef(walletState);
+  const accountId = user?.id || 'admin-primary';
 
-  // Greeting refresh + 1-second clock tick + automatic daily 1% SmartBot profit settlement
+  useEffect(() => {
+    walletStateRef.current = walletState;
+  }, [walletState]);
+
+  const buildAuthHeaders = (json = false): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'AVO-Client',
+    };
+    if (json) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return headers;
+  };
+
+  const withLiveSyncMarker = (state: StoredWalletState): StoredWalletState => {
+    const existing = Array.isArray(state.appliedApprovals) ? state.appliedApprovals : [];
+    if (existing.includes('LIVE_SYNC_V1')) return state;
+    return {
+      ...state,
+      appliedApprovals: [...existing, 'LIVE_SYNC_V1'],
+    };
+  };
+
+  const buildTxPayloadsFromState = (cur: StoredWalletState): SyncTxPayload[] => [
+    ...cur.deposits.slice(0, 15).map((d) => ({
+      id: d.id,
+      kind: 'deposit' as const,
+      amount: d.amount,
+      network: d.network,
+      address: d.address,
+      status: d.status,
+      createdAt: d.createdAt,
+    })),
+    ...cur.withdrawals.slice(0, 15).map((w) => ({
+      id: w.id,
+      kind: 'withdrawal' as const,
+      amount: w.amount,
+      network: w.network,
+      address: w.address,
+      status: 'Pending',
+      createdAt: w.createdAt,
+    })),
+    ...cur.transfers.slice(0, 15).map((t) => ({
+      id: t.id,
+      kind: 'transfer' as const,
+      amount: t.amount,
+      direction: t.direction,
+      status: 'Completed',
+      createdAt: t.createdAt,
+    })),
+    ...cur.copySubscription.history.slice(0, 15).map((p) => ({
+      id: p.id,
+      kind: 'profit' as const,
+      amount: p.profit,
+      status: 'Compounded',
+      cycleDate: p.cycleDate,
+      dayLabel: p.dayLabel,
+      ratePct: p.ratePct,
+      baseBalance: p.baseBalance,
+      newBalance: p.newBalance,
+      createdAt: p.createdAt,
+    })),
+  ];
+
+  const shouldPreferLocalOverSeed = (
+    local: StoredWalletState,
+    remote: StoredWalletState
+  ): boolean => {
+    const remoteApprovals = Array.isArray(remote.appliedApprovals) ? remote.appliedApprovals : [];
+    if (remoteApprovals.includes('LIVE_SYNC_V1')) return false;
+
+    const localTotal = roundMoney(local.walletBalance + local.copyBalance);
+    const remoteTotal = roundMoney(remote.walletBalance + remote.copyBalance);
+
+    if (localTotal > remoteTotal) return true;
+    if (local.copyBalance > remote.copyBalance) return true;
+    if (local.copySubscription.active && !remote.copySubscription.active) return true;
+    if (local.copySubscription.history.length > remote.copySubscription.history.length) return true;
+    if (local.deposits.length > remote.deposits.length) return true;
+    if (local.withdrawals.length > remote.withdrawals.length) return true;
+    return false;
+  };
+
+  const syncMutationToSupabase = (
+    nextState: StoredWalletState,
+    transactions: SyncTxPayload[] = []
+  ) => {
+    if (!supabaseReadyRef.current) return;
+    const markedState = withLiveSyncMarker(nextState);
+    if (markedState !== nextState) {
+      walletStateRef.current = markedState;
+    }
+    void fetch('/api/wallet/mutate', {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildAuthHeaders(true),
+      body: JSON.stringify({ state: markedState, transactions }),
+    }).catch(() => {});
+  };
+
+  // Automatic Supabase sync (runs transparently via existing session cookie when SUPABASE_URL is set).
+  useEffect(() => {
+    let active = true;
+
+    const loadFromSupabase = async (initial = false) => {
+      try {
+        const res = await fetch('/api/wallet/state', {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: buildAuthHeaders(false),
+        });
+        if (!active || !res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          configured?: boolean;
+          state?: StoredWalletState | null;
+        };
+        if (!active || !data.configured) {
+          supabaseReadyRef.current = false;
+          return;
+        }
+        supabaseReadyRef.current = true;
+        const cur = walletStateRef.current;
+        if (!data.state) {
+          if (initial) {
+            const migrated = withLiveSyncMarker(settlePendingCopyProfits(cur, new Date()).state);
+            walletStateRef.current = migrated;
+            setWalletState(migrated);
+            syncMutationToSupabase(migrated, buildTxPayloadsFromState(migrated));
+          }
+          return;
+        }
+
+        // First-time safe migration: never let an untouched SQL seed overwrite a phone that already traded live.
+        if (shouldPreferLocalOverSeed(cur, data.state)) {
+          const settledLocal = settlePendingCopyProfits(cur, new Date());
+          const migrated = withLiveSyncMarker(settledLocal.state);
+          walletStateRef.current = migrated;
+          setWalletState(migrated);
+          syncMutationToSupabase(migrated, buildTxPayloadsFromState(migrated));
+          return;
+        }
+
+        const settled = settlePendingCopyProfits(data.state, new Date());
+        walletStateRef.current = settled.state;
+        setWalletState(settled.state);
+
+        if (settled.newlySettledCount > 0) {
+          const newProfits: SyncTxPayload[] = settled.state.copySubscription.history
+            .slice(0, settled.newlySettledCount)
+            .map((p) => ({
+              id: p.id,
+              kind: 'profit',
+              amount: p.profit,
+              status: 'Compounded',
+              cycleDate: p.cycleDate,
+              dayLabel: p.dayLabel,
+              ratePct: p.ratePct,
+              baseBalance: p.baseBalance,
+              newBalance: p.newBalance,
+              createdAt: p.createdAt,
+            }));
+          syncMutationToSupabase(settled.state, newProfits);
+        }
+      } catch {
+        // Keep working smoothly from local fallback if network is briefly unavailable.
+      }
+    };
+
+    void loadFromSupabase(true);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && supabaseReadyRef.current) {
+        void loadFromSupabase(false);
+      }
+    };
+    const syncTimer = window.setInterval(() => {
+      if (supabaseReadyRef.current && document.visibilityState === 'visible') {
+        void loadFromSupabase(false);
+      }
+    }, 15_000);
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(syncTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId, token]);
+
+  // Greeting refresh + 1-second clock tick + automatic daily SmartBot profit settlement
   useEffect(() => {
     const updateGreeting = () => setGreeting(getGreetingByTime());
     updateGreeting();
@@ -235,16 +444,33 @@ export function Dashboard({
       setGreeting(getGreetingByTime(current));
     }, 1000);
     const settleTimer = window.setInterval(() => {
-      setWalletState((prev) => {
-        const res = settlePendingCopyProfits(prev, new Date());
-        return res.newlySettledCount > 0 ? res.state : prev;
-      });
+      const res = settlePendingCopyProfits(walletStateRef.current, new Date());
+      if (res.newlySettledCount > 0) {
+        walletStateRef.current = res.state;
+        setWalletState(res.state);
+        const newProfits: SyncTxPayload[] = res.state.copySubscription.history
+          .slice(0, res.newlySettledCount)
+          .map((p) => ({
+            id: p.id,
+            kind: 'profit',
+            amount: p.profit,
+            status: 'Compounded',
+            cycleDate: p.cycleDate,
+            dayLabel: p.dayLabel,
+            ratePct: p.ratePct,
+            baseBalance: p.baseBalance,
+            newBalance: p.newBalance,
+            createdAt: p.createdAt,
+          }));
+        syncMutationToSupabase(res.state, newProfits);
+      }
     }, 30_000);
     return () => {
       window.clearInterval(clockTimer);
       window.clearInterval(settleTimer);
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId]);
 
   useEffect(() => {
     try {
@@ -372,15 +598,16 @@ export function Dashboard({
   };
 
   const handleStartSmartBotCopy = () => {
-    const currentCycle = getDailyCycleStatus(new Date(), walletState.copySubscription.history.length === 0);
+    const prev = walletStateRef.current;
+    const currentCycle = getDailyCycleStatus(new Date(), prev.copySubscription.history.length === 0);
     if (!currentCycle.canOpenTrade) {
       return;
     }
-    if (walletState.copyBalance <= 0) {
+    if (prev.copyBalance <= 0) {
       openTransferDialog();
       return;
     }
-    setWalletState((prev) => ({
+    const nextState: StoredWalletState = {
       ...prev,
       copySubscription: {
         ...prev.copySubscription,
@@ -388,24 +615,31 @@ export function Dashboard({
         strategyName: 'Premium Strategy',
         startedAt: new Date().toISOString(),
       },
-    }));
+    };
+    walletStateRef.current = nextState;
+    setWalletState(nextState);
+    syncMutationToSupabase(nextState);
   };
 
   const handleStopSmartBotCopy = () => {
+    const prev = walletStateRef.current;
     const currentCycle = getDailyCycleStatus(
       new Date(),
-      walletState.copySubscription.history.length === 0
+      prev.copySubscription.history.length === 0
     );
-    if (walletState.copySubscription.active && currentCycle.phase === 'running') {
+    if (prev.copySubscription.active && currentCycle.phase === 'running') {
       return;
     }
-    setWalletState((prev) => ({
+    const nextState: StoredWalletState = {
       ...prev,
       copySubscription: {
         ...prev.copySubscription,
         active: false,
       },
-    }));
+    };
+    walletStateRef.current = nextState;
+    setWalletState(nextState);
+    syncMutationToSupabase(nextState);
   };
 
   const handleCopyDepositAddress = () => {
@@ -435,10 +669,24 @@ export function Dashboard({
       status: 'Pending',
       createdAt: new Date().toISOString(),
     };
-    setWalletState((prev) => ({
+    const prev = walletStateRef.current;
+    const nextState: StoredWalletState = {
       ...prev,
       deposits: [record, ...prev.deposits].slice(0, 20),
-    }));
+    };
+    walletStateRef.current = nextState;
+    setWalletState(nextState);
+    syncMutationToSupabase(nextState, [
+      {
+        id: record.id,
+        kind: 'deposit',
+        amount: record.amount,
+        network: record.network,
+        address: record.address,
+        status: record.status,
+        createdAt: record.createdAt,
+      },
+    ]);
     setDepositError('');
     setDepositAmountInput('');
     setDepositSuccess(record);
@@ -493,11 +741,25 @@ export function Dashboard({
       createdAt: new Date().toISOString(),
     };
 
-    setWalletState((prev) => ({
+    const prev = walletStateRef.current;
+    const nextState: StoredWalletState = {
       ...prev,
       walletBalance: roundMoney(prev.walletBalance - amount),
       withdrawals: [record, ...prev.withdrawals].slice(0, 20),
-    }));
+    };
+    walletStateRef.current = nextState;
+    setWalletState(nextState);
+    syncMutationToSupabase(nextState, [
+      {
+        id: record.id,
+        kind: 'withdrawal',
+        amount: record.amount,
+        network: record.network,
+        address: record.address,
+        status: 'Pending',
+        createdAt: record.createdAt,
+      },
+    ]);
     setWithdrawError('');
     setWithdrawAddress('');
     setWithdrawAmountInput('');
@@ -549,27 +811,42 @@ export function Dashboard({
       createdAt: new Date().toISOString(),
     };
 
-    setWalletState((prev) => {
-      const available =
-        direction === 'wallet-to-copy' ? prev.walletBalance : prev.copyBalance;
-      if (amount > roundMoney(available)) {
-        return prev;
-      }
-      const nextWallet =
-        direction === 'wallet-to-copy'
-          ? roundMoney(prev.walletBalance - amount)
-          : roundMoney(prev.walletBalance + amount);
-      const nextCopy =
-        direction === 'wallet-to-copy'
-          ? roundMoney(prev.copyBalance + amount)
-          : roundMoney(prev.copyBalance - amount);
-      return {
-        ...prev,
-        walletBalance: nextWallet,
-        copyBalance: nextCopy,
-        transfers: [record, ...prev.transfers].slice(0, 20),
-      };
-    });
+    const prev = walletStateRef.current;
+    const available =
+      direction === 'wallet-to-copy' ? prev.walletBalance : prev.copyBalance;
+    if (amount > roundMoney(available)) {
+      transferLockRef.current = false;
+      setTransferError(
+        `Insufficient balance. Available: ${formatMoney(symbol, available)}.`
+      );
+      return;
+    }
+    const nextWallet =
+      direction === 'wallet-to-copy'
+        ? roundMoney(prev.walletBalance - amount)
+        : roundMoney(prev.walletBalance + amount);
+    const nextCopy =
+      direction === 'wallet-to-copy'
+        ? roundMoney(prev.copyBalance + amount)
+        : roundMoney(prev.copyBalance - amount);
+    const nextState: StoredWalletState = {
+      ...prev,
+      walletBalance: nextWallet,
+      copyBalance: nextCopy,
+      transfers: [record, ...prev.transfers].slice(0, 20),
+    };
+    walletStateRef.current = nextState;
+    setWalletState(nextState);
+    syncMutationToSupabase(nextState, [
+      {
+        id: record.id,
+        kind: 'transfer',
+        amount: record.amount,
+        direction: record.direction,
+        status: 'Completed',
+        createdAt: record.createdAt,
+      },
+    ]);
     setTransferError('');
     setTransferAmountInput('');
     setTransferSuccess({ amount, direction });

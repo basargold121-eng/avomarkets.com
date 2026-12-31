@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Handshake,
@@ -12,6 +13,7 @@ import {
   loadWalletState,
   roundMoney,
 } from '../data/walletEngine';
+import { useAuth } from './AuthContext';
 
 interface IbNetworkViewProps {
   symbol: string;
@@ -20,19 +22,59 @@ interface IbNetworkViewProps {
 }
 
 export function IbNetworkView({ symbol, uplineName, uplineEmail }: IbNetworkViewProps) {
+  const { token } = useAuth();
 
-  // Read live balance of the downline account (member-secondary) from local storage when available.
-  const downlineState = applyApprovedDepositOnce(
+  // Immediate local fallback for downline account (member-secondary).
+  const localDownlineState = applyApprovedDepositOnce(
     loadWalletState(getWalletStorageKey('member-secondary'), 0),
     SECONDARY_APPROVED_DEPOSIT_ID,
     100
   );
-  const downlineBalance = roundMoney(downlineState.walletBalance + downlineState.copyBalance);
-  const downlineDepositTotal = roundMoney(
-    downlineState.deposits
+  const localBalance = roundMoney(localDownlineState.walletBalance + localDownlineState.copyBalance);
+  const localDepositTotal = roundMoney(
+    localDownlineState.deposits
       .filter((d) => d.status === 'Approved')
       .reduce((sum, d) => sum + d.amount, 0)
   );
+
+  const [cloudSummary, setCloudSummary] = useState<{
+    walletBalance: number;
+    copyBalance: number;
+    depositTotal: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    fetch('/api/wallet/downline', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+    })
+      .then(async (res) => {
+        if (!active || !res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          configured?: boolean;
+          downline?: { walletBalance: number; copyBalance: number; depositTotal: number } | null;
+        };
+        if (active && data.configured && data.downline) {
+          setCloudSummary(data.downline);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  const downlineBalance = cloudSummary
+    ? roundMoney(cloudSummary.walletBalance + cloudSummary.copyBalance)
+    : localBalance;
+  const downlineDepositTotal = cloudSummary ? cloudSummary.depositTotal : localDepositTotal;
   const displayTeamDeposit = downlineDepositTotal > 0 ? downlineDepositTotal : 100;
 
   return (

@@ -369,6 +369,307 @@ app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {
   res.json({ ok: true });
 });
 
+function getSupabaseConfig(): { url: string; key: string } | null {
+  const url = normalizeEnvValue(process.env.SUPABASE_URL).replace(/\/+$/, '');
+  const key = normalizeEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+function buildSupabaseHeaders(
+  key: string,
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  const headers: Record<string, string> = { apikey: key, ...extra };
+  if (key.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
+}
+
+function safeMoneyNum(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(1_000_000_000, Math.round(n * 100) / 100);
+}
+
+function safeStrVal(val: unknown, maxLen: number): string {
+  return typeof val === 'string' ? val.slice(0, maxLen) : '';
+}
+
+const SAFE_TX_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+app.get('/api/wallet/state', requireAuth, async (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const supa = getSupabaseConfig();
+  if (!supa) {
+    res.json({ configured: false, state: null });
+    return;
+  }
+  const accountId = req.authUserId!;
+  try {
+    const headers = buildSupabaseHeaders(supa.key, { Accept: 'application/json' });
+    const encodedId = encodeURIComponent(accountId);
+    const [walletRes, txRes] = await Promise.all([
+      fetch(`${supa.url}/rest/v1/wallets?account_id=eq.${encodedId}&limit=1`, { headers }),
+      fetch(
+        `${supa.url}/rest/v1/wallet_transactions?account_id=eq.${encodedId}&order=created_at.desc&limit=60`,
+        { headers }
+      ),
+    ]);
+    if (!walletRes.ok || !txRes.ok) {
+      res.status(502).json({ error: 'Could not load wallet from database.' });
+      return;
+    }
+    const walletRows = (await walletRes.json()) as Array<Record<string, unknown>>;
+    const txRows = (await txRes.json()) as Array<Record<string, unknown>>;
+    const row = walletRows[0];
+    if (!row) {
+      res.json({ configured: true, state: null });
+      return;
+    }
+    const deposits: unknown[] = [];
+    const withdrawals: unknown[] = [];
+    const transfers: unknown[] = [];
+    const history: unknown[] = [];
+    for (const tx of txRows) {
+      if (tx.kind === 'deposit') {
+        deposits.push({
+          id: String(tx.id),
+          network: tx.network === 'BNB' ? 'BNB' : 'USDT',
+          address: String(tx.address || ''),
+          amount: safeMoneyNum(tx.amount),
+          status: tx.status === 'Approved' ? 'Approved' : 'Pending',
+          createdAt: String(tx.created_at),
+        });
+      } else if (tx.kind === 'withdrawal') {
+        withdrawals.push({
+          id: String(tx.id),
+          network: tx.network === 'BNB' ? 'BNB' : 'USDT',
+          address: String(tx.address || ''),
+          amount: safeMoneyNum(tx.amount),
+          status: 'Pending',
+          createdAt: String(tx.created_at),
+        });
+      } else if (tx.kind === 'transfer') {
+        transfers.push({
+          id: String(tx.id),
+          direction: tx.direction === 'copy-to-wallet' ? 'copy-to-wallet' : 'wallet-to-copy',
+          amount: safeMoneyNum(tx.amount),
+          createdAt: String(tx.created_at),
+        });
+      } else if (tx.kind === 'profit') {
+        history.push({
+          id: String(tx.id),
+          cycleDate: String(tx.cycle_date || ''),
+          dayLabel: String(tx.day_label || ''),
+          ratePct: Number(tx.rate_pct) || 0,
+          baseBalance: safeMoneyNum(tx.base_balance),
+          profit: safeMoneyNum(tx.amount),
+          newBalance: safeMoneyNum(tx.new_balance),
+          createdAt: String(tx.created_at),
+        });
+      }
+    }
+    res.json({
+      configured: true,
+      state: {
+        walletBalance: safeMoneyNum(row.wallet_balance),
+        copyBalance: safeMoneyNum(row.copy_balance),
+        deposits: deposits.slice(0, 20),
+        withdrawals: withdrawals.slice(0, 20),
+        transfers: transfers.slice(0, 20),
+        appliedApprovals: Array.isArray(row.applied_approvals) ? row.applied_approvals.slice(0, 20) : [],
+        copySubscription: {
+          active: Boolean(row.copy_active),
+          strategyName: String(row.copy_strategy_name || 'Premium Strategy'),
+          startedAt: String(row.copy_started_at || ''),
+          lastSettledCycleKey: typeof row.last_settled_cycle_key === 'string' && row.last_settled_cycle_key ? row.last_settled_cycle_key : null,
+          totalProfitEarned: safeMoneyNum(row.total_profit_earned),
+          history: history.slice(0, 60),
+        },
+      },
+    });
+  } catch {
+    res.status(502).json({ error: 'Database connection error.' });
+  }
+});
+
+app.post('/api/wallet/mutate', requireAuth, async (req: AuthedRequest, res: Response) => {
+  if (!isAllowedOrigin(req)) {
+    res.status(403).json({ error: 'Invalid request origin.' });
+    return;
+  }
+  const supa = getSupabaseConfig();
+  if (!supa) {
+    res.json({ configured: false, ok: false });
+    return;
+  }
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const state = (body.state ?? null) as Record<string, unknown> | null;
+    if (!state || typeof state !== 'object') {
+      res.status(400).json({ error: 'Missing wallet state payload.' });
+      return;
+    }
+    const accountId = req.authUserId!;
+    const account = getAuthorizedAccounts().find((a) => a.id === accountId);
+    const sub = (state.copySubscription ?? {}) as Record<string, unknown>;
+    const appliedRaw = Array.isArray(state.appliedApprovals) ? state.appliedApprovals : [];
+    const appliedApprovals = Array.from(
+      new Set(appliedRaw.filter((x): x is string => typeof x === 'string' && x.length > 0))
+    )
+      .slice(0, 20)
+      .map((s) => s.slice(0, 128));
+
+    const walletRow = {
+      account_id: accountId,
+      owner_email: account?.email || '',
+      wallet_balance: safeMoneyNum(state.walletBalance),
+      copy_balance: safeMoneyNum(state.copyBalance),
+      copy_active: Boolean(sub.active),
+      copy_strategy_name: safeStrVal(sub.strategyName, 80) || 'Premium Strategy',
+      copy_started_at: safeStrVal(sub.startedAt, 40),
+      last_settled_cycle_key:
+        typeof sub.lastSettledCycleKey === 'string' && sub.lastSettledCycleKey
+          ? sub.lastSettledCycleKey.slice(0, 16)
+          : null,
+      total_profit_earned: safeMoneyNum(sub.totalProfitEarned),
+      applied_approvals: appliedApprovals,
+      updated_at: new Date().toISOString(),
+    };
+
+    const walletSave = await fetch(`${supa.url}/rest/v1/wallets?on_conflict=account_id`, {
+      method: 'POST',
+      headers: buildSupabaseHeaders(supa.key, {
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      }),
+      body: JSON.stringify(walletRow),
+    });
+    if (!walletSave.ok) {
+      res.status(502).json({ error: 'Failed to save wallet state.' });
+      return;
+    }
+
+    const txsRaw = Array.isArray(body.transactions) ? (body.transactions as Array<Record<string, unknown>>) : [];
+    const validKinds = new Set(['deposit', 'withdrawal', 'transfer', 'profit']);
+    const isAdmin = accountId === ADMIN_ID;
+    const txRows = txsRaw
+      .slice(0, 40)
+      .map((tx) => {
+        const id = safeStrVal(tx.id, 128);
+        const kind = safeStrVal(tx.kind, 16);
+        const amount = safeMoneyNum(tx.amount);
+        if (!SAFE_TX_ID_REGEX.test(id) || !validKinds.has(kind) || amount <= 0) return null;
+        let status = 'Pending';
+        if (kind === 'transfer') status = 'Completed';
+        else if (kind === 'profit') status = 'Compounded';
+        else if (
+          kind === 'deposit' &&
+          tx.status === 'Approved' &&
+          (isAdmin ||
+            id === 'DEP-APPROVED-USER2-DEP-100-2026-12-29' ||
+            id === 'DEP-APPROVED-USER3-DEP-200-2026-12-31')
+        ) {
+          status = 'Approved';
+        }
+        const createdAtRaw = safeStrVal(tx.createdAt, 40);
+        const createdAtMs = Date.parse(createdAtRaw);
+        return {
+          id,
+          account_id: accountId,
+          kind,
+          amount,
+          network: tx.network === 'BNB' ? 'BNB' : tx.network === 'USDT' ? 'USDT' : '',
+          address: safeStrVal(tx.address, 64),
+          status,
+          direction:
+            tx.direction === 'copy-to-wallet'
+              ? 'copy-to-wallet'
+              : tx.direction === 'wallet-to-copy'
+              ? 'wallet-to-copy'
+              : '',
+          cycle_date: safeStrVal(tx.cycleDate, 16),
+          day_label: safeStrVal(tx.dayLabel, 8),
+          rate_pct: Math.min(100, Math.max(0, Number(tx.ratePct) || 0)),
+          base_balance: safeMoneyNum(tx.baseBalance),
+          new_balance: safeMoneyNum(tx.newBalance),
+          created_at: Number.isFinite(createdAtMs)
+            ? new Date(createdAtMs).toISOString()
+            : new Date().toISOString(),
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+
+    if (txRows.length > 0) {
+      const txSave = await fetch(`${supa.url}/rest/v1/wallet_transactions?on_conflict=id`, {
+        method: 'POST',
+        headers: buildSupabaseHeaders(supa.key, {
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=ignore-duplicates,return=minimal',
+        }),
+        body: JSON.stringify(txRows),
+      });
+      if (!txSave.ok) {
+        res.status(502).json({ error: 'Failed to save transaction history.' });
+        return;
+      }
+    }
+
+    res.json({ configured: true, ok: true });
+  } catch {
+    res.status(502).json({ error: 'Database sync error.' });
+  }
+});
+
+app.get('/api/wallet/downline', requireAuth, async (req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.authUserId !== ADMIN_ID) {
+    res.status(403).json({ error: 'Forbidden.' });
+    return;
+  }
+  const supa = getSupabaseConfig();
+  if (!supa) {
+    res.json({ configured: false, downline: null });
+    return;
+  }
+  try {
+    const headers = buildSupabaseHeaders(supa.key, { Accept: 'application/json' });
+    const [walletRes, txRes] = await Promise.all([
+      fetch(`${supa.url}/rest/v1/wallets?account_id=eq.member-secondary&limit=1`, { headers }),
+      fetch(
+        `${supa.url}/rest/v1/wallet_transactions?account_id=eq.member-secondary&kind=eq.deposit&status=eq.Approved&select=amount`,
+        { headers }
+      ),
+    ]);
+    if (!walletRes.ok || !txRes.ok) {
+      res.status(502).json({ error: 'Could not load downline summary.' });
+      return;
+    }
+    const walletRows = (await walletRes.json()) as Array<{ wallet_balance: number | string; copy_balance: number | string }>;
+    const txRows = (await txRes.json()) as Array<{ amount: number | string }>;
+    const row = walletRows[0];
+    if (!row) {
+      res.json({ configured: true, downline: null });
+      return;
+    }
+    const depositTotal = safeMoneyNum(
+      txRows.reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0)
+    );
+    res.json({
+      configured: true,
+      downline: {
+        walletBalance: safeMoneyNum(row.wallet_balance),
+        copyBalance: safeMoneyNum(row.copy_balance),
+        depositTotal,
+      },
+    });
+  } catch {
+    res.status(502).json({ error: 'Database connection error.' });
+  }
+});
+
 async function startServer() {
   if (!isProduction) {
     const { createServer } = await import('vite');
