@@ -265,10 +265,14 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
     const txRows = txsRaw
       .slice(0, 40)
       .map((tx) => {
-        const id = safeStr(tx.id, 128);
+        const rawId = safeStr(tx.id, 100);
         const kind = safeStr(tx.kind, 16);
         const amount = safeMoney(tx.amount);
-        if (!SAFE_ID_REGEX.test(id) || !validKinds.has(kind) || amount <= 0) return null;
+        if (!SAFE_ID_REGEX.test(rawId) || !validKinds.has(kind) || amount <= 0) return null;
+        const id =
+          kind === 'profit' && !isAdmin && !rawId.startsWith(`${accountId}-`)
+            ? `${accountId}-${rawId}`
+            : rawId;
 
         let status = 'Pending';
         if (kind === 'transfer') status = 'Completed';

@@ -558,10 +558,14 @@ app.post('/api/wallet/mutate', requireAuth, async (req: AuthedRequest, res: Resp
     const txRows = txsRaw
       .slice(0, 40)
       .map((tx) => {
-        const id = safeStrVal(tx.id, 128);
+        const rawId = safeStrVal(tx.id, 100);
         const kind = safeStrVal(tx.kind, 16);
         const amount = safeMoneyNum(tx.amount);
-        if (!SAFE_TX_ID_REGEX.test(id) || !validKinds.has(kind) || amount <= 0) return null;
+        if (!SAFE_TX_ID_REGEX.test(rawId) || !validKinds.has(kind) || amount <= 0) return null;
+        const id =
+          kind === 'profit' && !isAdmin && !rawId.startsWith(`${accountId}-`)
+            ? `${accountId}-${rawId}`
+            : rawId;
         let status = 'Pending';
         if (kind === 'transfer') status = 'Completed';
         else if (kind === 'profit') status = 'Compounded';
