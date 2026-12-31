@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { CheckCircle2, Search, X } from 'lucide-react';
+import { CheckCircle2, Info, Search, X } from 'lucide-react';
 import {
   ACCOUNT_TYPES,
   MARKET_CATEGORIES,
@@ -536,6 +536,75 @@ export function AllMarketsModal({
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface DemoUnavailableModalProps {
+  open: boolean;
+  onClose: () => void;
+  onOpenLogin: () => void;
+}
+
+export function DemoUnavailableModal({
+  open,
+  onClose,
+  onOpenLogin,
+}: DemoUnavailableModalProps) {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#061029]/60 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Demo account not available"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm rounded-[24px] bg-white border border-slate-200 shadow-2xl p-6 sm:p-7 text-center"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex justify-end -mt-1 -mr-1">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close notice"
+            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 inline-flex items-center justify-center text-slate-600 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="w-12 h-12 rounded-2xl bg-[#eef4ff] text-[#1a65ff] inline-flex items-center justify-center mx-auto">
+          <Info className="w-6 h-6" />
+        </div>
+
+        <h3 className="mt-4 text-[21px] font-extrabold tracking-tight text-[#091124]">
+          Not available
+        </h3>
+        <p className="mt-2 text-[14px] leading-[1.6] text-slate-500">
+          Demo account is currently not available. Please log in to an existing live
+          account or contact your upline.
+        </p>
+
+        <div className="mt-6 flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            className="w-full py-3 rounded-xl bg-[#1a65ff] hover:bg-[#1453d9] text-white text-[14px] font-semibold transition-colors"
+          >
+            Log in
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#091124] text-[14px] font-semibold transition-colors"
+          >
+            Close
+          </button>
         </div>
       </div>
     </div>

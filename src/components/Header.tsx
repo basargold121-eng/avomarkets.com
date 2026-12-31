@@ -53,7 +53,7 @@ const NAV_LINKS = [
   { label: 'Markets', href: '#markets' },
   { label: 'Accounts', href: '#accounts' },
   { label: 'Copy Trading', href: '#copy-trading' },
-  { label: 'Platforms', href: '#hero' },
+  { label: 'Platforms', href: '#platforms' },
 ];
 
 export function Header({

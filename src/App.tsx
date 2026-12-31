@@ -5,8 +5,13 @@ import { TickerBar } from './components/TickerBar';
 import { MarketsSection } from './components/MarketsSection';
 import { AccountTypesSection } from './components/AccountTypesSection';
 import { CopyTradingSection } from './components/CopyTradingSection';
+import { PortalAndPlatformSection } from './components/PortalAndPlatformSection';
 import { Footer } from './components/Footer';
-import { AllMarketsModal, CompareAccountsModal } from './components/Modals';
+import {
+  AllMarketsModal,
+  CompareAccountsModal,
+  DemoUnavailableModal,
+} from './components/Modals';
 import { AuthProvider, useAuth } from './components/AuthContext';
 import { AuthModal } from './components/AuthModal';
 import { AccountProfileModal } from './components/AccountProfileModal';
@@ -16,6 +21,26 @@ import type { AccountType } from './data/marketsData';
 function AppShell() {
   const { user, loading } = useAuth();
   const [language, setLanguage] = useState('EN');
+  const [dashboardTheme, setDashboardTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.localStorage.getItem('avo_dashboard_theme_v1') === 'light'
+        ? 'light'
+        : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const toggleDashboardTheme = () => {
+    setDashboardTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem('avo_dashboard_theme_v1', next);
+      } catch {
+        // Ignore storage errors in private mode.
+      }
+      return next;
+    });
+  };
   const [authModal, setAuthModal] = useState<{
     open: boolean;
     tab: 'login' | 'register';
@@ -25,12 +50,21 @@ function AppShell() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [allMarketsOpen, setAllMarketsOpen] = useState(false);
+  const [demoNoticeOpen, setDemoNoticeOpen] = useState(false);
 
   const openAccount = (
     mode: 'live' | 'demo',
     type: AccountType['id'] = 'raw'
   ) => {
+    if (mode === 'demo') {
+      setDemoNoticeOpen(true);
+      return;
+    }
     setAuthModal({ open: true, tab: 'register', mode, type });
+  };
+
+  const openDemoNotice = () => {
+    setDemoNoticeOpen(true);
   };
 
   const openLogin = () => {
@@ -52,6 +86,8 @@ function AppShell() {
           key={user.id}
           language={language}
           onChangeLanguage={setLanguage}
+          theme={dashboardTheme}
+          onToggleTheme={toggleDashboardTheme}
           onOpenProfile={() => setProfileOpen(true)}
           onTriggerOpenAccountError={() => openAccount('live', 'raw')}
         />
@@ -61,6 +97,10 @@ function AppShell() {
           initialTab={authModal.tab}
           initialMode={authModal.mode}
           initialType={authModal.type}
+          theme={dashboardTheme}
+          onToggleTheme={toggleDashboardTheme}
+          language={language}
+          onChangeLanguage={setLanguage}
           onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
           onAuthenticated={() => setAuthModal((prev) => ({ ...prev, open: false }))}
         />
@@ -84,7 +124,7 @@ function AppShell() {
       />
 
       <main className="flex-1">
-        <HeroSection onOpenAccount={openAccount} />
+        <HeroSection onOpenAccount={openAccount} onTryDemo={openDemoNotice} />
         <TickerBar />
         <MarketsSection onOpenAllMarkets={() => setAllMarketsOpen(true)} />
         <AccountTypesSection
@@ -92,10 +132,15 @@ function AppShell() {
           onCompareAccounts={() => setCompareOpen(true)}
         />
         <CopyTradingSection onOpenAccount={openAccount} />
+        <PortalAndPlatformSection
+          onOpenAccount={openAccount}
+          onTryDemo={openDemoNotice}
+        />
       </main>
 
       <Footer
         onOpenAccount={openAccount}
+        onTryDemo={openDemoNotice}
         onCompareAccounts={() => setCompareOpen(true)}
         onOpenAllMarkets={() => setAllMarketsOpen(true)}
       />
@@ -105,6 +150,10 @@ function AppShell() {
         initialTab={authModal.tab}
         initialMode={authModal.mode}
         initialType={authModal.type}
+        theme={dashboardTheme}
+        onToggleTheme={toggleDashboardTheme}
+        language={language}
+        onChangeLanguage={setLanguage}
         onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
         onAuthenticated={() => setAuthModal((prev) => ({ ...prev, open: false }))}
       />
@@ -124,6 +173,15 @@ function AppShell() {
         open={allMarketsOpen}
         onClose={() => setAllMarketsOpen(false)}
         onOpenAccount={() => openAccount('live', 'raw')}
+      />
+
+      <DemoUnavailableModal
+        open={demoNoticeOpen}
+        onClose={() => setDemoNoticeOpen(false)}
+        onOpenLogin={() => {
+          setDemoNoticeOpen(false);
+          openLogin();
+        }}
       />
     </div>
   );

@@ -63,3 +63,125 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Optional Dashboard Day Mode (applied only when user toggles the Sun/Moon button).
+   Default dashboard remains 100% dark-navy; pre-login landing page is never affected. */
+.avo-day {
+  background-color: #f4f7fc;
+  color: #091124;
+}
+
+.avo-day header {
+  background-color: rgba(255, 255, 255, 0.96);
+  border-color: #e2e9f5;
+}
+
+.avo-day nav[aria-label="Dashboard navigation"],
+.avo-day .bg-\[\#07112c\],
+.avo-day .bg-\[\#07112c\]\/95 {
+  background-color: rgba(255, 255, 255, 0.97);
+  border-color: #e2e9f5;
+}
+
+.avo-day .bg-\[\#060e26\] {
+  background-color: #f4f7fc;
+}
+
+.avo-day .bg-\[\#0a1533\],
+.avo-day .bg-\[\#0d2252\] {
+  background-color: #eef3fb;
+}
+
+.avo-day .bg-\[\#111e42\] {
+  background-color: #ffffff;
+  box-shadow: 0 10px 28px -18px rgba(9, 17, 36, 0.14);
+}
+
+.avo-day .bg-\[\#162752\],
+.avo-day .bg-\[\#192b59\] {
+  background-color: #e8eef9;
+}
+
+.avo-day .bg-\[\#0b2a29\] {
+  background-color: #e6f8f2;
+}
+
+.avo-day .bg-\[\#030817\] {
+  background-color: #f1f5fb;
+}
+
+.avo-day .border-\[\#1b2e5b\],
+.avo-day .border-\[\#203363\],
+.avo-day .border-\[\#1e315c\],
+.avo-day .border-\[\#24396b\],
+.avo-day .border-\[\#2c4070\],
+.avo-day .border-\[\#1c2f59\],
+.avo-day .border-white\/\[0\.08\],
+.avo-day .border-white\/10,
+.avo-day .divide-white\/\[0\.07\] > :not(:first-child),
+.avo-day .divide-white\/\[0\.08\] > :not(:first-child) {
+  border-color: #dfe7f4;
+}
+
+.avo-day .text-white {
+  color: #091124;
+}
+
+.avo-day .text-slate-200,
+.avo-day .text-slate-300 {
+  color: #334155;
+}
+
+.avo-day .text-\[\#8ea2c7\],
+.avo-day .text-\[\#9eb2d4\],
+.avo-day .text-\[\#7085ad\] {
+  color: #556581;
+}
+
+.avo-day .text-\[\#22c997\] {
+  color: #0f966e;
+}
+
+.avo-day .text-\[\#4da3ff\] {
+  color: #1a65ff;
+}
+
+.avo-day .bg-white\/10,
+.avo-day .bg-white\/\[0\.04\],
+.avo-day .bg-white\/5,
+.avo-day .hover\:bg-white\/10:hover,
+.avo-day .hover\:bg-white\/5:hover {
+  background-color: #eef3fb;
+}
+
+/* Keep crisp white text inside solid primary/semantic CTA buttons in Day Mode */
+.avo-day .bg-\[\#091124\],
+.avo-day .bg-\[\#091124\] .text-white,
+.avo-day .bg-\[\#1d6dff\],
+.avo-day .bg-\[\#1d6dff\] .text-white,
+.avo-day .bg-\[\#1a65ff\],
+.avo-day .bg-\[\#1a65ff\] .text-white,
+.avo-day .bg-\[\#1557d6\],
+.avo-day .bg-\[\#1557d6\] .text-white,
+.avo-day .bg-\[\#16a37a\],
+.avo-day .bg-\[\#138c68\],
+.avo-day .bg-rose-600,
+.avo-day .bg-emerald-600 {
+  color: #ffffff;
+}
+
+.avo-day .text-\[\#07112c\] {
+  color: #091124;
+}
+
+.avo-day input,
+.avo-day select,
+.avo-day textarea {
+  background-color: #f8faff;
+  color: #091124;
+  border-color: #d7e1f1;
+}
+
+.avo-day input::placeholder {
+  color: #8494ad;
+}

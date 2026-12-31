@@ -16,8 +16,10 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  Moon,
   Plus,
   Shield,
+  Sun,
   TrendingUp,
   UserPlus,
   Wallet,
@@ -72,6 +74,8 @@ interface SyncTxPayload {
 interface DashboardProps {
   language: string;
   onChangeLanguage: (code: string) => void;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
   onOpenProfile: () => void;
   onTriggerOpenAccountError: () => void;
 }
@@ -170,9 +174,12 @@ function getGreetingByTime(date: Date = new Date()): string {
 export function Dashboard({
   language,
   onChangeLanguage,
+  theme,
+  onToggleTheme,
   onOpenProfile,
   onTriggerOpenAccountError,
 }: DashboardProps) {
+  const isDay = theme === 'light';
   const { user, token, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [currency, setCurrency] = useState<'EUR' | 'USD'>('USD');
@@ -900,8 +907,12 @@ export function Dashboard({
       : null;
 
   return (
-    <div className="min-h-screen bg-[#060e26] text-white flex flex-col">
-      {/* Deep Navy Top Bar matching screenshot */}
+    <div
+      className={`min-h-screen bg-[#060e26] text-white flex flex-col transition-colors duration-200 ${
+        isDay ? 'avo-day' : ''
+      }`}
+    >
+      {/* Deep Navy Top Bar (or clean light bar in Day Mode) */}
       <header className="sticky top-0 z-40 w-full bg-[#07112c]/95 backdrop-blur-md border-b border-white/[0.08]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <button
@@ -910,7 +921,7 @@ export function Dashboard({
             className="shrink-0"
             aria-label="Go to Dashboard home"
           >
-            <AvoLogo inverted />
+            <AvoLogo inverted={!isDay} />
           </button>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -976,12 +987,27 @@ export function Dashboard({
               )}
             </div>
 
+            {/* Day / Dark mode toggle */}
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={isDay ? 'Switch to dark mode' : 'Switch to day mode'}
+              title={isDay ? 'Switch to dark mode' : 'Switch to day mode'}
+              className="w-9 h-9 rounded-full hover:bg-white/10 inline-flex items-center justify-center text-white transition-colors shrink-0"
+            >
+              {isDay ? <Moon className="w-[18px] h-[18px]" /> : <Sun className="w-[18px] h-[18px]" />}
+            </button>
+
             {/* White Avatar button */}
             <button
               type="button"
               onClick={onOpenProfile}
               aria-label="Account profile"
-              className="w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-[#07112c] text-[12px] font-extrabold inline-flex items-center justify-center tracking-wide transition-colors shrink-0"
+              className={`w-9 h-9 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center tracking-wide transition-colors shrink-0 ${
+                isDay
+                  ? 'bg-[#091124] hover:bg-[#1a294d] text-white border border-slate-200'
+                  : 'bg-white hover:bg-slate-100 text-[#07112c]'
+              }`}
             >
               {avatarInitials}
             </button>

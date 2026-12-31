@@ -4,11 +4,12 @@ import { HERO_CANDLES } from '../data/marketsData';
 
 interface HeroSectionProps {
   onOpenAccount: (mode: 'live' | 'demo', accountType?: 'standard' | 'raw' | 'pro') => void;
+  onTryDemo: () => void;
 }
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'] as const;
 
-export function HeroSection({ onOpenAccount }: HeroSectionProps) {
+export function HeroSection({ onOpenAccount, onTryDemo }: HeroSectionProps) {
   const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>('15m');
   const [orderNotice, setOrderNotice] = useState<{ side: 'BUY' | 'SELL'; price: string; key: number }>({
     side: 'BUY',
@@ -103,7 +104,7 @@ export function HeroSection({ onOpenAccount }: HeroSectionProps) {
               </button>
               <button
                 type="button"
-                onClick={() => onOpenAccount('demo', 'standard')}
+                onClick={onTryDemo}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-[#091124] text-[15px] font-semibold inline-flex items-center justify-center transition-colors whitespace-nowrap"
               >
                 Open demo account
