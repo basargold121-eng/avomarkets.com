@@ -24,18 +24,21 @@ function normalizeEnvValue(val: string | undefined): string {
   return val.trim().replace(/^["']|["']$/g, '').trim();
 }
 
-// Authorized login emails; passwords MUST be supplied via server secrets ADMIN_PASSWORD and USER2_PASSWORD.
+// Authorized login emails; passwords MUST be supplied via server secrets ADMIN_PASSWORD, USER2_PASSWORD, and USER3_PASSWORD.
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
 const DEFAULT_USER2_EMAIL = 'asididk76@gmail.com';
+const DEFAULT_USER3_EMAIL = 'hannah2000hampton@gmail.com';
 const ALLOWED_ADMIN_EMAIL = (normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_ADMIN_EMAIL).toLowerCase();
 const ALLOWED_USER2_EMAIL = (normalizeEnvValue(process.env.USER2_EMAIL) || DEFAULT_USER2_EMAIL).toLowerCase();
+const ALLOWED_USER3_EMAIL = (normalizeEnvValue(process.env.USER3_EMAIL) || DEFAULT_USER3_EMAIL).toLowerCase();
 
 function getSessionSecret(): string {
   const explicit = normalizeEnvValue(process.env.SESSION_SECRET);
   if (explicit) return explicit;
   const seed =
     normalizeEnvValue(process.env.ADMIN_PASSWORD) ||
-    normalizeEnvValue(process.env.USER2_PASSWORD);
+    normalizeEnvValue(process.env.USER2_PASSWORD) ||
+    normalizeEnvValue(process.env.USER3_PASSWORD);
   if (seed) {
     return crypto
       .createHmac('sha256', seed)
@@ -104,6 +107,7 @@ interface AuthedRequest extends Request {
 
 const ADMIN_ID = 'admin-primary';
 const USER2_ID = 'member-secondary';
+const USER3_ID = 'member-third';
 const SERVER_BOOT_TIME = new Date().toISOString();
 const revokedTokens = new Set<string>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -133,6 +137,13 @@ function getAuthorizedAccounts(): AccountConfig[] {
       email: ALLOWED_USER2_EMAIL,
       password: normalizeEnvValue(process.env.USER2_PASSWORD),
       envKey: 'USER2_PASSWORD',
+    },
+    {
+      id: USER3_ID,
+      fullName: 'HANNAH HAMPTON',
+      email: ALLOWED_USER3_EMAIL,
+      password: normalizeEnvValue(process.env.USER3_PASSWORD),
+      envKey: 'USER3_PASSWORD',
     },
   ];
 }

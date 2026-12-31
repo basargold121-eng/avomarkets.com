@@ -12,8 +12,10 @@ interface VercelRes extends ServerResponse {
 
 const DEFAULT_ADMIN_EMAIL = 'noobyt84381@gmail.com';
 const DEFAULT_USER2_EMAIL = 'asididk76@gmail.com';
+const DEFAULT_USER3_EMAIL = 'hannah2000hampton@gmail.com';
 const ADMIN_ID = 'admin-primary';
 const USER2_ID = 'member-secondary';
+const USER3_ID = 'member-third';
 const COOKIE_NAME = 'avo_session';
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
@@ -44,7 +46,8 @@ function getSessionSecret(): string {
   if (explicit) return explicit;
   const seed =
     normalizeEnvValue(process.env.ADMIN_PASSWORD) ||
-    normalizeEnvValue(process.env.USER2_PASSWORD);
+    normalizeEnvValue(process.env.USER2_PASSWORD) ||
+    normalizeEnvValue(process.env.USER3_PASSWORD);
   if (seed) {
     return crypto
       .createHmac('sha256', seed)
@@ -181,6 +184,13 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
         email: (normalizeEnvValue(process.env.USER2_EMAIL) || DEFAULT_USER2_EMAIL).toLowerCase(),
         password: normalizeEnvValue(process.env.USER2_PASSWORD),
         envKey: 'USER2_PASSWORD',
+      },
+      {
+        id: USER3_ID,
+        fullName: 'HANNAH HAMPTON',
+        email: (normalizeEnvValue(process.env.USER3_EMAIL) || DEFAULT_USER3_EMAIL).toLowerCase(),
+        password: normalizeEnvValue(process.env.USER3_PASSWORD),
+        envKey: 'USER3_PASSWORD',
       },
     ];
 

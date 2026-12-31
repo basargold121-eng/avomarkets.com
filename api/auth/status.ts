@@ -31,7 +31,8 @@ export default function handler(req: IncomingMessage, res: VercelRes): void {
   sendJson(res, 200, {
     configured: Boolean(
       normalizeEnvValue(process.env.ADMIN_PASSWORD) ||
-      normalizeEnvValue(process.env.USER2_PASSWORD)
+      normalizeEnvValue(process.env.USER2_PASSWORD) ||
+      normalizeEnvValue(process.env.USER3_PASSWORD)
     ),
   });
 }
