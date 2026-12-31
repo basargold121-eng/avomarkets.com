@@ -223,6 +223,7 @@ export function Dashboard({
   const langRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLDivElement>(null);
   const newsRef = useRef<HTMLDivElement>(null);
+  const transferLockRef = useRef(false);
 
   // Greeting refresh + 1-second clock tick + automatic daily 1% SmartBot profit settlement
   useEffect(() => {
@@ -357,6 +358,7 @@ export function Dashboard({
   };
 
   const openTransferDialog = (preferredDirection?: TransferDirection) => {
+    transferLockRef.current = false;
     setTransferDirection(
       preferredDirection ??
         (walletState.walletBalance <= 0 && walletState.copyBalance > 0
@@ -503,6 +505,7 @@ export function Dashboard({
   };
 
   const handleSwapTransferDirection = () => {
+    transferLockRef.current = false;
     setTransferDirection((prev) =>
       prev === 'wallet-to-copy' ? 'copy-to-wallet' : 'wallet-to-copy'
     );
@@ -523,6 +526,8 @@ export function Dashboard({
 
   const handleSubmitTransfer = (e: React.FormEvent) => {
     e.preventDefault();
+    if (transferLockRef.current) return;
+
     const amount = roundMoney(Number(transferAmountInput));
     if (!Number.isFinite(amount) || amount <= 0) {
       setTransferError('Please enter a valid amount greater than 0.');
@@ -535,31 +540,39 @@ export function Dashboard({
       return;
     }
 
-    const nextWallet =
-      transferDirection === 'wallet-to-copy'
-        ? roundMoney(walletState.walletBalance - amount)
-        : roundMoney(walletState.walletBalance + amount);
-    const nextCopy =
-      transferDirection === 'wallet-to-copy'
-        ? roundMoney(walletState.copyBalance + amount)
-        : roundMoney(walletState.copyBalance - amount);
-
+    transferLockRef.current = true;
+    const direction = transferDirection;
     const record: TransferRecord = {
-      id: `TRF-${Date.now().toString(36).toUpperCase()}`,
-      direction: transferDirection,
+      id: `TRF-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      direction,
       amount,
       createdAt: new Date().toISOString(),
     };
 
-    setWalletState((prev) => ({
-      ...prev,
-      walletBalance: nextWallet,
-      copyBalance: nextCopy,
-      transfers: [record, ...prev.transfers].slice(0, 20),
-    }));
+    setWalletState((prev) => {
+      const available =
+        direction === 'wallet-to-copy' ? prev.walletBalance : prev.copyBalance;
+      if (amount > roundMoney(available)) {
+        return prev;
+      }
+      const nextWallet =
+        direction === 'wallet-to-copy'
+          ? roundMoney(prev.walletBalance - amount)
+          : roundMoney(prev.walletBalance + amount);
+      const nextCopy =
+        direction === 'wallet-to-copy'
+          ? roundMoney(prev.copyBalance + amount)
+          : roundMoney(prev.copyBalance - amount);
+      return {
+        ...prev,
+        walletBalance: nextWallet,
+        copyBalance: nextCopy,
+        transfers: [record, ...prev.transfers].slice(0, 20),
+      };
+    });
     setTransferError('');
     setTransferAmountInput('');
-    setTransferSuccess({ amount, direction: transferDirection });
+    setTransferSuccess({ amount, direction });
   };
 
   const recentActivity = [
@@ -1354,8 +1367,8 @@ export function Dashboard({
                     });
                     if (item.kind === 'profit') {
                       return (
-                        <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
+                        <div key={item.id} className="py-3 flex items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                             <span className="w-8 h-8 rounded-full bg-[#0b2a29] text-[#22c997] inline-flex items-center justify-center shrink-0">
                               <TrendingUp className="w-4 h-4" />
                             </span>
@@ -1363,15 +1376,15 @@ export function Dashboard({
                               <div className="text-[13.5px] font-semibold text-white truncate">
                                 SmartBot Profit · +{item.ratePct.toFixed(2)}%
                               </div>
-                              <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
-                                <span className="font-mono">CT-930774</span>
-                                <span>·</span>
-                                <span>{item.cycleDate}</span>
+                              <div className="text-[11px] sm:text-[11.5px] text-[#8ea2c7] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <span className="font-mono whitespace-nowrap">CT-930774</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="whitespace-nowrap">{item.cycleDate}</span>
                               </div>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="text-[13.5px] font-bold tabular-nums text-[#22c997]">
+                            <div className="text-[13.5px] font-bold tabular-nums text-[#22c997] whitespace-nowrap">
                               +{formatMoney(symbol, item.amount)}
                             </div>
                             <div className="text-[11px] font-semibold text-[#22c997]">
@@ -1384,8 +1397,8 @@ export function Dashboard({
                     if (item.kind === 'deposit') {
                       const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
                       return (
-                        <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
+                        <div key={item.id} className="py-3 flex items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                             <span className="w-8 h-8 rounded-full bg-[#0d2252] text-[#4da3ff] inline-flex items-center justify-center shrink-0">
                               <Download className="w-4 h-4" />
                             </span>
@@ -1393,15 +1406,15 @@ export function Dashboard({
                               <div className="text-[13.5px] font-semibold text-white truncate">
                                 Deposit · {item.network}
                               </div>
-                              <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
-                                <span className="font-mono">{shortAddr}</span>
-                                <span>·</span>
-                                <span>{txDate}</span>
+                              <div className="text-[11px] sm:text-[11.5px] text-[#8ea2c7] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <span className="font-mono whitespace-nowrap">{shortAddr}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="whitespace-nowrap">{txDate}</span>
                               </div>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="text-[13.5px] font-bold tabular-nums text-white">
+                            <div className="text-[13.5px] font-bold tabular-nums text-white whitespace-nowrap">
                               {formatMoney(symbol, item.amount)}
                             </div>
                             <div
@@ -1418,8 +1431,8 @@ export function Dashboard({
                     if (item.kind === 'withdrawal') {
                       const shortAddr = `${item.address.slice(0, 6)}...${item.address.slice(-4)}`;
                       return (
-                        <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
+                        <div key={item.id} className="py-3 flex items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                             <span className="w-8 h-8 rounded-full bg-rose-500/15 text-rose-400 inline-flex items-center justify-center shrink-0">
                               <ArrowUpRight className="w-4 h-4" />
                             </span>
@@ -1427,15 +1440,15 @@ export function Dashboard({
                               <div className="text-[13.5px] font-semibold text-white truncate">
                                 Withdraw · {item.network}
                               </div>
-                              <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
-                                <span className="font-mono">{shortAddr}</span>
-                                <span>·</span>
-                                <span>{txDate}</span>
+                              <div className="text-[11px] sm:text-[11.5px] text-[#8ea2c7] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <span className="font-mono whitespace-nowrap">{shortAddr}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="whitespace-nowrap">{txDate}</span>
                               </div>
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="text-[13.5px] font-bold tabular-nums text-white">
+                            <div className="text-[13.5px] font-bold tabular-nums text-white whitespace-nowrap">
                               -{formatMoney(symbol, item.amount)}
                             </div>
                             <div className="text-[11px] font-semibold text-amber-400">
@@ -1447,8 +1460,8 @@ export function Dashboard({
                     }
                     const toCopy = item.direction === 'wallet-to-copy';
                     return (
-                      <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
+                      <div key={item.id} className="py-3 flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                           <span className="w-8 h-8 rounded-full bg-[#0b2a29] text-[#22c997] inline-flex items-center justify-center shrink-0">
                             <ArrowDownUp className="w-4 h-4" />
                           </span>
@@ -1456,15 +1469,15 @@ export function Dashboard({
                             <div className="text-[13.5px] font-semibold text-white truncate">
                               {toCopy ? 'Wallet → Copy Trading' : 'Copy Trading → Wallet'}
                             </div>
-                            <div className="text-[11.5px] text-[#8ea2c7] flex items-center gap-1.5">
-                              <span className="font-mono">CT-930774</span>
-                              <span>·</span>
-                              <span>{txDate}</span>
+                            <div className="text-[11px] sm:text-[11.5px] text-[#8ea2c7] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span className="font-mono whitespace-nowrap">CT-930774</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="whitespace-nowrap">{txDate}</span>
                             </div>
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-[13.5px] font-bold tabular-nums text-white">
+                          <div className="text-[13.5px] font-bold tabular-nums text-white whitespace-nowrap">
                             {formatMoney(symbol, item.amount)}
                           </div>
                           <div className="text-[11px] font-semibold text-[#22c997]">
@@ -2167,16 +2180,31 @@ export function Dashboard({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTransferSuccess(null);
-                        setTransferAmountInput('');
-                      }}
-                      className="w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[13.5px] font-semibold transition-colors"
-                    >
-                      Make another transfer
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => setDialog(null)}
+                        className="w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[13.5px] font-semibold transition-colors"
+                      >
+                        Done
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          transferLockRef.current = false;
+                          setTransferSuccess(null);
+                          setTransferAmountInput('');
+                          setTransferDirection(
+                            walletState.walletBalance <= 0 && walletState.copyBalance > 0
+                              ? 'copy-to-wallet'
+                              : 'wallet-to-copy'
+                          );
+                        }}
+                        className="w-full py-2.5 rounded-xl bg-[#0a1533] hover:bg-[#162752] border border-[#1e315c] text-[#9eb2d4] hover:text-white text-[13px] font-semibold transition-colors"
+                      >
+                        Make another transfer
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <form onSubmit={handleSubmitTransfer} className="space-y-4">
@@ -2330,7 +2358,9 @@ export function Dashboard({
                       className="w-full py-3 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] disabled:opacity-45 disabled:hover:bg-[#1d6dff] text-white text-[14px] font-semibold transition-all shadow-[0_8px_20px_rgba(29,109,255,0.28)]"
                     >
                       {isValidTransferAmount
-                        ? `Transfer ${formatMoney(symbol, roundMoney(parsedTransferAmount))}`
+                        ? transferDirection === 'wallet-to-copy'
+                          ? `Move ${formatMoney(symbol, roundMoney(parsedTransferAmount))} to Copy Trading`
+                          : `Move ${formatMoney(symbol, roundMoney(parsedTransferAmount))} to Main Wallet`
                         : 'Confirm transfer'}
                     </button>
                   </form>
