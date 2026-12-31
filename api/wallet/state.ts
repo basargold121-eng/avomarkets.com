@@ -173,7 +173,11 @@ export default async function handler(req: IncomingMessage, res: VercelRes): Pro
     ]);
 
     if (!walletRes.ok || !txRes.ok) {
-      sendJson(res, 502, { error: 'Could not load wallet from database.' });
+      sendJson(res, 502, {
+        error: 'Could not load wallet from database.',
+        walletStatus: walletRes.status,
+        txStatus: txRes.status,
+      });
       return;
     }
 

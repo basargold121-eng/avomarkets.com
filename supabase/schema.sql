@@ -43,6 +43,9 @@ alter table public.wallet_transactions enable row level security;
 
 revoke all on public.wallets from anon, authenticated;
 revoke all on public.wallet_transactions from anon, authenticated;
+grant usage on schema public to service_role;
+grant all on public.wallets to service_role;
+grant all on public.wallet_transactions to service_role;
 
 -- Seed all 3 existing accounts without overwriting any existing live rows.
 insert into public.wallets (
