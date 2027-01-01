@@ -347,25 +347,6 @@ export function Dashboard({
     })),
   ];
 
-  const shouldPreferLocalOverSeed = (
-    local: StoredWalletState,
-    remote: StoredWalletState
-  ): boolean => {
-    const remoteApprovals = Array.isArray(remote.appliedApprovals) ? remote.appliedApprovals : [];
-    if (remoteApprovals.includes('LIVE_SYNC_V1')) return false;
-
-    const localTotal = roundMoney(local.walletBalance + local.copyBalance);
-    const remoteTotal = roundMoney(remote.walletBalance + remote.copyBalance);
-
-    if (localTotal > remoteTotal) return true;
-    if (local.copyBalance > remote.copyBalance) return true;
-    if (local.copySubscription.active && !remote.copySubscription.active) return true;
-    if (local.copySubscription.history.length > remote.copySubscription.history.length) return true;
-    if (local.deposits.length > remote.deposits.length) return true;
-    if (local.withdrawals.length > remote.withdrawals.length) return true;
-    return false;
-  };
-
   const syncMutationToSupabase = (
     nextState: StoredWalletState,
     transactions: SyncTxPayload[] = []
@@ -379,8 +360,14 @@ export function Dashboard({
       method: 'POST',
       credentials: 'include',
       headers: buildAuthHeaders(true),
-      body: JSON.stringify({ state: markedState, transactions }),
-    }).catch(() => {});
+      body: JSON.stringify({ accountId, state: markedState, transactions }),
+    })
+      .then((res) => {
+        if (res.status === 401 || res.status === 409) {
+          supabaseReadyRef.current = false;
+        }
+      })
+      .catch(() => {});
   };
 
   // Automatic Supabase sync (runs transparently via existing session cookie when SUPABASE_URL is set).
@@ -395,12 +382,23 @@ export function Dashboard({
           cache: 'no-store',
           headers: buildAuthHeaders(false),
         });
-        if (!active || !res.ok) return;
+        if (!active) return;
+        if (res.status === 401) {
+          supabaseReadyRef.current = false;
+          return;
+        }
+        if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as {
           configured?: boolean;
+          accountId?: string;
           state?: StoredWalletState | null;
         };
         if (!active || !data.configured) {
+          supabaseReadyRef.current = false;
+          return;
+        }
+        // Guard against stale browser tabs when another tab logs into a different account.
+        if (data.accountId && data.accountId !== accountId) {
           supabaseReadyRef.current = false;
           return;
         }
@@ -416,16 +414,7 @@ export function Dashboard({
           return;
         }
 
-        // First-time safe migration: never let an untouched SQL seed overwrite a phone that already traded live.
-        if (shouldPreferLocalOverSeed(cur, data.state)) {
-          const settledLocal = settlePendingCopyProfits(cur, new Date());
-          const migrated = withLiveSyncMarker(settledLocal.state);
-          walletStateRef.current = migrated;
-          setWalletState(migrated);
-          syncMutationToSupabase(migrated, buildTxPayloadsFromState(migrated));
-          return;
-        }
-
+        // Supabase is the single source of truth so stale browser localStorage can never overwrite another account.
         const settled = settlePendingCopyProfits(data.state, new Date());
         walletStateRef.current = settled.state;
         setWalletState(settled.state);

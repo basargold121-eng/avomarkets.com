@@ -94,7 +94,7 @@ insert into public.wallets (
     '',
     null,
     0.00,
-    '["USER3-DEP-200-2026-12-31"]'::jsonb
+    '["USER3-DEP-200-2026-12-31","LIVE_SYNC_V1"]'::jsonb
   )
 on conflict (account_id) do nothing;
 

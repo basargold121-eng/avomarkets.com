@@ -185,7 +185,7 @@ export default async function handler(req: IncomingMessage, res: VercelRes): Pro
     const txRows = (await txRes.json()) as SupaTxRow[];
     const row = walletRows[0];
     if (!row) {
-      sendJson(res, 200, { configured: true, state: null });
+      sendJson(res, 200, { configured: true, accountId: payload.sub, state: null });
       return;
     }
 
@@ -236,6 +236,7 @@ export default async function handler(req: IncomingMessage, res: VercelRes): Pro
 
     sendJson(res, 200, {
       configured: true,
+      accountId: payload.sub,
       state: {
         walletBalance: roundMoney(row.wallet_balance),
         copyBalance: roundMoney(row.copy_balance),

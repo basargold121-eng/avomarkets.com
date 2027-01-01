@@ -204,6 +204,11 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
     }
 
     const accountId = payload.sub;
+    const expectedAccountId = safeStr(body.accountId, 64);
+    if (expectedAccountId && expectedAccountId !== accountId) {
+      sendJson(res, 409, { error: 'Account session changed. Please reload this tab.' });
+      return;
+    }
     const ownerEmail = (
       accountId === 'admin-primary'
         ? normalizeEnvValue(process.env.ADMIN_EMAIL) || DEFAULT_EMAILS[accountId]

@@ -425,7 +425,7 @@ app.get('/api/wallet/state', requireAuth, async (req: AuthedRequest, res: Respon
     const txRows = (await txRes.json()) as Array<Record<string, unknown>>;
     const row = walletRows[0];
     if (!row) {
-      res.json({ configured: true, state: null });
+      res.json({ configured: true, accountId, state: null });
       return;
     }
     const deposits: unknown[] = [];
@@ -473,6 +473,7 @@ app.get('/api/wallet/state', requireAuth, async (req: AuthedRequest, res: Respon
     }
     res.json({
       configured: true,
+      accountId,
       state: {
         walletBalance: safeMoneyNum(row.wallet_balance),
         copyBalance: safeMoneyNum(row.copy_balance),
@@ -513,6 +514,11 @@ app.post('/api/wallet/mutate', requireAuth, async (req: AuthedRequest, res: Resp
       return;
     }
     const accountId = req.authUserId!;
+    const expectedAccountId = safeStrVal(body.accountId, 64);
+    if (expectedAccountId && expectedAccountId !== accountId) {
+      res.status(409).json({ error: 'Account session changed. Please reload this tab.' });
+      return;
+    }
     const account = getAuthorizedAccounts().find((a) => a.id === accountId);
     const sub = (state.copySubscription ?? {}) as Record<string, unknown>;
     const appliedRaw = Array.isArray(state.appliedApprovals) ? state.appliedApprovals : [];
