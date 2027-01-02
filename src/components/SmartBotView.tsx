@@ -482,6 +482,20 @@ export function SmartBotView({
             </p>
           </div>
 
+          {cycle.phase === 'weekend' && (
+            <div className="rounded-2xl bg-[#111e42] border border-amber-400/40 px-4 py-3.5 flex items-start gap-3">
+              <Lock className="w-4.5 h-4.5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-[12.5px] leading-[1.5]">
+                <div className="font-bold text-amber-300">
+                  Market closed — Saturday &amp; Sunday
+                </div>
+                <p className="text-[#9eb2d4] mt-0.5">
+                  New trades are locked on weekends. Trading reopens Monday at 4:00 PM (Mon–Fri, 4:00 PM – 10:00 PM).
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Featured Premium Strategy Card matching screenshot */}
           <article className="rounded-[20px] bg-[#111e42] border border-[#203363] overflow-hidden shadow-[0_14px_38px_rgba(2,7,22,0.45)]">
             <div className="h-[3.5px] w-full bg-[#22c997]" />
@@ -616,18 +630,28 @@ export function SmartBotView({
                 <button
                   type="button"
                   onClick={handleCopyAction}
-                  className={`py-3 rounded-xl text-white text-[14.5px] font-semibold transition-all inline-flex items-center justify-center gap-1.5 ${
+                  disabled={!subscription.active && !cycle.canOpenTrade}
+                  className={`py-3 rounded-xl text-[14.5px] font-semibold transition-all inline-flex items-center justify-center gap-1.5 ${
                     subscription.active
                       ? isLiveSession
-                        ? 'bg-[#16a37a] hover:bg-[#138c68] shadow-[0_8px_20px_rgba(34,201,151,0.25)]'
-                        : 'bg-[#1d6dff] hover:bg-[#1557d6] shadow-[0_8px_20px_rgba(29,109,255,0.28)]'
-                      : 'bg-[#1d6dff] hover:bg-[#1557d6] shadow-[0_8px_20px_rgba(29,109,255,0.28)]'
+                        ? 'bg-[#16a37a] hover:bg-[#138c68] text-white shadow-[0_8px_20px_rgba(34,201,151,0.25)]'
+                        : 'bg-[#1d6dff] hover:bg-[#1557d6] text-white shadow-[0_8px_20px_rgba(29,109,255,0.28)]'
+                      : !cycle.canOpenTrade
+                      ? 'bg-[#162242] border border-[#2c4070] text-[#8ea2c7] cursor-not-allowed opacity-85'
+                      : 'bg-[#1d6dff] hover:bg-[#1557d6] text-white shadow-[0_8px_20px_rgba(29,109,255,0.28)]'
                   }`}
                 >
                   {subscription.active ? (
                     <>
                       <CheckCircle2 className="w-4 h-4" />
                       <span>View position</span>
+                    </>
+                  ) : !cycle.canOpenTrade ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>
+                        {cycle.phase === 'weekend' ? 'Closed · Weekend' : 'Opens 4:00 PM'}
+                      </span>
                     </>
                   ) : (
                     <span>Copy</span>
@@ -715,9 +739,23 @@ export function SmartBotView({
                     <button
                       type="button"
                       onClick={handleCopyAction}
-                      className="mt-1 text-[11.5px] font-semibold text-[#4da3ff] hover:underline"
+                      disabled={!subscription.active && !cycle.canOpenTrade}
+                      className={`mt-1 text-[11.5px] font-semibold inline-flex items-center gap-1 ${
+                        !subscription.active && !cycle.canOpenTrade
+                          ? 'text-[#8ea2c7] cursor-not-allowed'
+                          : 'text-[#4da3ff] hover:underline'
+                      }`}
                     >
-                      {isLiveSession ? 'Position' : 'Copy'}
+                      {!subscription.active && !cycle.canOpenTrade ? (
+                        <>
+                          <Lock className="w-3 h-3" />
+                          <span>{cycle.phase === 'weekend' ? 'Closed' : 'Locked'}</span>
+                        </>
+                      ) : isLiveSession ? (
+                        'Position'
+                      ) : (
+                        'Copy'
+                      )}
                     </button>
                   )}
                 </div>
@@ -811,13 +849,27 @@ export function SmartBotView({
               ) : (
                 <button
                   type="button"
+                  disabled={!subscription.active && !cycle.canOpenTrade}
                   onClick={() => {
                     setDetailsOpen(false);
                     handleCopyAction();
                   }}
-                  className="w-full py-2.5 rounded-xl bg-[#1d6dff] hover:bg-[#1557d6] text-white text-[13.5px] font-semibold transition-colors"
+                  className={`w-full py-2.5 rounded-xl text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    !subscription.active && !cycle.canOpenTrade
+                      ? 'bg-[#162242] border border-[#2c4070] text-[#8ea2c7] cursor-not-allowed'
+                      : 'bg-[#1d6dff] hover:bg-[#1557d6] text-white'
+                  }`}
                 >
-                  Copy strategy
+                  {!subscription.active && !cycle.canOpenTrade ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>
+                        {cycle.phase === 'weekend' ? 'Closed · Sat & Sun' : 'Opens at 4:00 PM'}
+                      </span>
+                    </>
+                  ) : (
+                    <span>{subscription.active ? 'View position' : 'Copy strategy'}</span>
+                  )}
                 </button>
               )}
               <button

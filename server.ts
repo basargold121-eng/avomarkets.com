@@ -545,6 +545,30 @@ app.post('/api/wallet/mutate', requireAuth, async (req: AuthedRequest, res: Resp
       updated_at: new Date().toISOString(),
     };
 
+    // Block opening new trades on Saturday/Sunday or outside Mon-Fri 4:00 PM - 10:00 PM (UTC+6).
+    if (walletRow.copy_active) {
+      const shifted = new Date(Date.now() + 6 * 60 * 60 * 1000);
+      const dow = shifted.getUTCDay();
+      const hour = shifted.getUTCHours();
+      const isOpenWindow = dow >= 1 && dow <= 5 && hour >= 16 && hour < 22;
+      if (!isOpenWindow) {
+        const curRes = await fetch(
+          `${supa.url}/rest/v1/wallets?account_id=eq.${encodeURIComponent(accountId)}&select=copy_active&limit=1`,
+          { headers: buildSupabaseHeaders(supa.key, { Accept: 'application/json' }) }
+        );
+        if (curRes.ok) {
+          const curRows = (await curRes.json()) as Array<{ copy_active?: boolean }>;
+          if (!curRows[0]?.copy_active) {
+            walletRow.copy_active = false;
+            walletRow.copy_started_at = '';
+          }
+        } else {
+          walletRow.copy_active = false;
+          walletRow.copy_started_at = '';
+        }
+      }
+    }
+
     const walletSave = await fetch(`${supa.url}/rest/v1/wallets?on_conflict=account_id`, {
       method: 'POST',
       headers: buildSupabaseHeaders(supa.key, {

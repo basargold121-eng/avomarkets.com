@@ -1669,7 +1669,9 @@ export function Dashboard({
                 </button>
               ) : (
                 <p className="mt-3.5 text-[13px] text-[#8ea2c7]">
-                  {walletState.copyBalance > 0
+                  {cycle.phase === 'weekend'
+                    ? 'Markets are closed on Saturday & Sunday. Opens Mon at 4:00 PM.'
+                    : walletState.copyBalance > 0
                     ? 'Funds are ready in CT-930774. Open SmartBot to start copying.'
                     : 'You are not copying a strategy yet'}
                 </p>

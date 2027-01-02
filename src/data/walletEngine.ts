@@ -96,21 +96,37 @@ export function formatMoney(symbol: string, value: number): string {
   })}`;
 }
 
+// Fixed Bangladesh market clock (Asia/Dhaka, UTC+6, no DST) so Sat/Sun & 4-10 PM rules never drift across devices.
+const MARKET_UTC_OFFSET_MS = 6 * 60 * 60 * 1000;
+
+function getMarketParts(date: Date) {
+  const shifted = new Date(date.getTime() + MARKET_UTC_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth(),
+    day: shifted.getUTCDate(),
+    dow: shifted.getUTCDay(), // 0=Sun..6=Sat
+    hour: shifted.getUTCHours(),
+  };
+}
+
+function makeMarketTime(year: number, month: number, day: number, hour: number): Date {
+  return new Date(Date.UTC(year, month, day, hour, 0, 0, 0) - MARKET_UTC_OFFSET_MS);
+}
+
 export function toLocalDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const { year, month, day } = getMarketParts(date);
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 function getLocalCycleTime(dateKey: string, hour: number): Date {
   const [y, m, d] = dateKey.split('-').map(Number);
-  return new Date(y, m - 1, d, hour, 0, 0, 0);
+  return makeMarketTime(y, m - 1, d, hour);
 }
 
 export function isTradingWeekday(date: Date): boolean {
-  const day = date.getDay();
-  return day >= 1 && day <= 5; // Mon-Fri only (Sat=6 & Sun=0 excluded)
+  const { dow } = getMarketParts(date);
+  return dow >= 1 && dow <= 5; // Mon-Fri only (Sat=6 & Sun=0 excluded)
 }
 
 const DATE_RATE_OVERRIDES: Record<string, number> = {
@@ -126,8 +142,7 @@ const DATE_RATE_OVERRIDES: Record<string, number> = {
  */
 export function getDailyRatePct(dateKey: string, isFirstCycle = false): number {
   const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  const dow = dt.getDay(); // 0=Sun..6=Sat
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
   if (dow === 0 || dow === 6) return 0;
   if (Object.prototype.hasOwnProperty.call(DATE_RATE_OVERRIDES, dateKey)) {
     return DATE_RATE_OVERRIDES[dateKey];
@@ -142,18 +157,20 @@ export function getDailyRatePct(dateKey: string, isFirstCycle = false): number {
 }
 
 export function getNextTradingSessionStart(from: Date): Date {
-  const candidate = new Date(from);
-  candidate.setHours(CYCLE_START_HOUR, 0, 0, 0);
+  const p = getMarketParts(from);
+  let candidateDayOffset = 0;
+  const todayStart = makeMarketTime(p.year, p.month, p.day, CYCLE_START_HOUR);
 
   // If already past 4:00 PM today or today is weekend, advance to the next valid Mon-Fri 4:00 PM.
-  if (from.getTime() >= candidate.getTime() || !isTradingWeekday(candidate)) {
-    candidate.setDate(candidate.getDate() + 1);
-    candidate.setHours(CYCLE_START_HOUR, 0, 0, 0);
-    while (!isTradingWeekday(candidate)) {
-      candidate.setDate(candidate.getDate() + 1);
+  if (from.getTime() >= todayStart.getTime() || p.dow === 0 || p.dow === 6) {
+    candidateDayOffset = 1;
+    while (true) {
+      const candidate = makeMarketTime(p.year, p.month, p.day + candidateDayOffset, CYCLE_START_HOUR);
+      if (isTradingWeekday(candidate)) return candidate;
+      candidateDayOffset += 1;
     }
   }
-  return candidate;
+  return todayStart;
 }
 
 /**
@@ -175,19 +192,19 @@ export function settlePendingCopyProfits(
     return { state, newlySettledCount: 0 };
   }
 
-  const cursor = new Date(startedAtMs);
-  cursor.setHours(0, 0, 0, 0);
+  const startParts = getMarketParts(new Date(startedAtMs));
+  let cursorMs = Date.UTC(startParts.year, startParts.month, startParts.day);
 
   if (sub.lastSettledCycleKey) {
     const [ly, lm, ld] = sub.lastSettledCycleKey.split('-').map(Number);
-    const afterLast = new Date(ly, lm - 1, ld + 1, 0, 0, 0, 0);
-    if (afterLast.getTime() > cursor.getTime()) {
-      cursor.setTime(afterLast.getTime());
+    const afterLastMs = Date.UTC(ly, lm - 1, ld + 1);
+    if (afterLastMs > cursorMs) {
+      cursorMs = afterLastMs;
     }
   }
 
-  const todayEnd = new Date(now);
-  todayEnd.setHours(0, 0, 0, 0);
+  const nowParts = getMarketParts(now);
+  const todayEndMs = Date.UTC(nowParts.year, nowParts.month, nowParts.day);
 
   let copyBalance = state.copyBalance;
   let totalProfitEarned = sub.totalProfitEarned;
@@ -196,10 +213,12 @@ export function settlePendingCopyProfits(
   let totalExistingHistory = sub.history.length;
 
   let guard = 0;
-  while (cursor.getTime() <= todayEnd.getTime() && guard < 90) {
+  while (cursorMs <= todayEndMs && guard < 90) {
     guard += 1;
-    if (isTradingWeekday(cursor)) {
-      const key = toLocalDateKey(cursor);
+    const cDate = new Date(cursorMs);
+    const dow = cDate.getUTCDay();
+    if (dow >= 1 && dow <= 5) {
+      const key = `${cDate.getUTCFullYear()}-${String(cDate.getUTCMonth() + 1).padStart(2, '0')}-${String(cDate.getUTCDate()).padStart(2, '0')}`;
       const payoutTime = getLocalCycleTime(key, CYCLE_END_HOUR);
       const alreadySettled = lastSettledCycleKey !== null && key <= lastSettledCycleKey;
       const joinedBeforePayout = startedAtMs < payoutTime.getTime();
@@ -216,7 +235,7 @@ export function settlePendingCopyProfits(
           newRecords.unshift({
             id: `PRF-${key}`,
             cycleDate: key,
-            dayLabel: DAY_NAMES[cursor.getDay()],
+            dayLabel: DAY_NAMES[dow],
             ratePct,
             baseBalance,
             profit,
@@ -228,7 +247,7 @@ export function settlePendingCopyProfits(
         lastSettledCycleKey = key;
       }
     }
-    cursor.setDate(cursor.getDate() + 1);
+    cursorMs += 86_400_000;
   }
 
   if (newRecords.length === 0 && lastSettledCycleKey === sub.lastSettledCycleKey) {
@@ -267,11 +286,10 @@ export function getDailyCycleStatus(
   isFirstCycle = false
 ): CycleStatus {
   const todayKey = toLocalDateKey(now);
-  const weekday = isTradingWeekday(now);
-  const startToday = new Date(now);
-  startToday.setHours(CYCLE_START_HOUR, 0, 0, 0);
-  const endToday = new Date(now);
-  endToday.setHours(CYCLE_END_HOUR, 0, 0, 0);
+  const nowParts = getMarketParts(now);
+  const weekday = nowParts.dow >= 1 && nowParts.dow <= 5;
+  const startToday = makeMarketTime(nowParts.year, nowParts.month, nowParts.day, CYCLE_START_HOUR);
+  const endToday = makeMarketTime(nowParts.year, nowParts.month, nowParts.day, CYCLE_END_HOUR);
 
   if (!weekday) {
     const nextStart = getNextTradingSessionStart(now);
@@ -322,7 +340,7 @@ export function getDailyCycleStatus(
   // After 10:00 PM on a weekday
   const nextStart = getNextTradingSessionStart(now);
   const nextKey = toLocalDateKey(nextStart);
-  const dayLabel = DAY_NAMES[nextStart.getDay()];
+  const dayLabel = DAY_NAMES[getMarketParts(nextStart).dow];
   return {
     phase: 'after-close',
     canOpenTrade: false,
